@@ -98,6 +98,14 @@ for model in -as -am -aX; do
   "${LUMA_BUILD_HELPER[@]}" "$bin" "$work/cal.cal" "$work/t.ti3" "$work/new$model.icc" "$model"
   if has_vcgt "new$model.icc"; then echo "FAIL: new profile has a vcgt tag"; failures=$((failures+1)); else echo "ok: new profile has no vcgt tag"; fi
   check "new profile ($model)" old.icc "new$model.icc"
+  # Accuracy Check measures through the calibration and compares against the
+  # profile with it removed again (applycal -u): that must be the old profile.
+  "$bin/applycal" -u "new$model.icc" "back$model.icc" >/dev/null
+  "$bin/xicclu" -ff -ia -pl old.icc < t-points.txt | values > a.txt
+  "$bin/xicclu" -ff -ia -pl "back$model.icc" < t-points.txt | values > b.txt
+  back_de="$(/usr/bin/paste -d' ' a.txt b.txt | /usr/bin/awk '{ d = sqrt(($1-$4)^2 + ($2-$5)^2 + ($3-$6)^2); if (d > m) m = d } END { printf "%.4f", m + 0 }')"
+  echo "accuracy-check profile (applycal -u): max dE to old profile $back_de"
+  if (( back_de > 0.05 )); then echo "FAIL: applycal -u does not give back the measured profile"; failures=$((failures+1)); fi
 done
 
 # Earlier profiles: LumaProfile rebuilds the cal from the vcgt and strips it.
