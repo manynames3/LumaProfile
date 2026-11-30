@@ -272,6 +272,15 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
     }
 
     private func validateProfile(at url: URL) throws {
+        // Hard rule: LumaProfile never installs a profile with a vcgt. macOS
+        // loads a vcgt into the display's video signal on every wake, and
+        // that is the only way a profile can black out a screen.
+        if let data = try? Data(contentsOf: url),
+           ICCProfileEditor.hasTag(ICCProfileEditor.videoCardGammaSignature, in: data) {
+            throw ProfileInstallerError.invalidProfile(
+                "it has a video-card curve (vcgt), which LumaProfile never installs"
+            )
+        }
         guard fileManager.fileExists(atPath: url.path) else {
             throw ProfileInstallerError.invalidProfile("The file does not exist.")
         }

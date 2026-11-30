@@ -269,7 +269,23 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         try validateInputFile(request.calibrationURL, extensions: ["cal"])
         try ensureOutputDoesNotExist(request.outputURL)
         let installation = try requireInstallation()
-        let invocation = try ArgyllCommandBuilder.colprof(installation: installation, request: request)
+
+        // The profile never carries a vcgt (video-card curve): colprof reads
+        // a copy of the measurements whose embedded calibration is marked
+        // "not for VideoLUT", and applycal then folds the calibration into
+        // the profile's own tone curves. macOS applies those while drawing
+        // and never loads anything into the display's video signal for this
+        // profile. See VideoSignalFreeProfile.
+        let stem = request.outputURL.deletingPathExtension().lastPathComponent
+        let noVideoLUTMeasurements = sessionDirectory.appending(path: "\(stem)-no-videolut.ti3")
+        let colprofOutput = sessionDirectory.appending(path: "\(stem)-before-applycal.icc")
+        try ensureOutputDoesNotExist(noVideoLUTMeasurements)
+        try ensureOutputDoesNotExist(colprofOutput)
+        try VideoSignalFreeProfile.writeNoVideoLUTCopy(of: request.measurementURL, to: noVideoLUTMeasurements)
+        var colprofRequest = request
+        colprofRequest.measurementURL = noVideoLUTMeasurements
+        colprofRequest.outputURL = colprofOutput
+        let invocation = try ArgyllCommandBuilder.colprof(installation: installation, request: colprofRequest)
         let result = try await runOneShot(
             invocation,
             workingDirectory: sessionDirectory,
@@ -277,6 +293,19 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         )
         _ = try record(result, label: "profile-colprof", in: sessionDirectory)
         guard result.exitCode == 0 else { throw processFailure(.colprof, result) }
+
+        let applycalURL = try installation.executable(for: .applycal)
+        try await VideoSignalFreeProfile.finish(
+            colprofOutput: colprofOutput,
+            calibrationURL: request.calibrationURL,
+            outputURL: request.outputURL,
+            workingDirectory: sessionDirectory
+        ) { _, arguments in
+            let applycal = ArgyllInvocation(tool: .applycal, executableURL: applycalURL, arguments: arguments)
+            let applied = try await self.runOneShot(applycal, workingDirectory: sessionDirectory, timeout: .seconds(5 * 60))
+            _ = try await self.record(applied, label: "profile-applycal", in: sessionDirectory)
+            guard applied.exitCode == 0 else { throw await self.processFailure(.applycal, applied) }
+        }
 
         let validationMessages = try validateICCProfile(request.outputURL)
         let values = try request.outputURL.resourceValues(forKeys: [.fileSizeKey])
@@ -288,6 +317,61 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
             sha256: hash,
             validationMessages: validationMessages
         )
+    }
+
+    public func videoSignalFreeProfile(_ profileURL: URL) async throws -> URL {
+        let data = try Data(contentsOf: profileURL)
+        guard ICCProfileEditor.hasTag(ICCProfileEditor.videoCardGammaSignature, in: data) else { return profileURL }
+        let directory = profileURL.deletingLastPathComponent()
+        let output = directory.appending(path: "\(profileURL.deletingPathExtension().lastPathComponent)-no-video-curve.\(profileURL.pathExtension)")
+        if VideoSignalFreeProfile.isFree(output) { return output }
+        let installation = try requireInstallation()
+        let applycal = try installation.executable(for: .applycal)
+        guard let converted = try await VideoSignalFreeProfile.converted(data, workingDirectory: directory, run: { _, arguments in
+            let invocation = ArgyllInvocation(tool: .applycal, executableURL: applycal, arguments: arguments)
+            let result = try await self.runOneShot(invocation, workingDirectory: directory, timeout: .seconds(5 * 60))
+            _ = try await self.record(result, label: "convert-applycal", in: directory)
+            guard result.exitCode == 0 else { throw await self.processFailure(.applycal, result) }
+        }) else { return profileURL }
+        try converted.write(to: output, options: .atomic)
+        guard VideoSignalFreeProfile.isFree(output) else { throw VideoSignalFreeProfile.ProfileError.stillHasVideoCurve(output) }
+        return output
+    }
+
+    /// Converts earlier LumaProfile profiles that still carry a vcgt so they
+    /// no longer touch the display's video signal, then asks macOS to reload
+    /// every display's calibration from its (now curve-free) profile.
+    public func convertEarlierProfiles(
+        profileDirectory: URL = ExistingProfileSecurity.profileDirectory
+    ) async -> ExistingProfileSecurity.ConversionReport {
+        guard let installation = try? requireInstallation(),
+              let applycal = try? installation.executable(for: .applycal)
+        else { return ExistingProfileSecurity.ConversionReport() }
+        let fileManager = FileManager.default
+        let workingDirectory = fileManager.temporaryDirectory
+            .appending(path: "LumaProfile-convert-\(UUID().uuidString)", directoryHint: .isDirectory)
+        guard (try? fileManager.createDirectory(at: workingDirectory, withIntermediateDirectories: true)) != nil else {
+            return ExistingProfileSecurity.ConversionReport()
+        }
+        defer { try? fileManager.removeItem(at: workingDirectory) }
+        let executor = processExecutor
+        let report = await ExistingProfileSecurity.convertToVideoSignalFree(
+            profileDirectory: profileDirectory,
+            workingDirectory: workingDirectory
+        ) { _, arguments in
+            let invocation = ArgyllInvocation(tool: .applycal, executableURL: applycal, arguments: arguments)
+            let request = try invocation.validatedProcessRequest(workingDirectoryURL: workingDirectory, timeout: .seconds(120))
+            let result = try await executor.run(request)
+            guard result.exitCode == 0 else {
+                throw ArgyllEngineError.processFailed(
+                    tool: .applycal,
+                    exitCode: result.exitCode,
+                    output: String(decoding: (result.stderr + result.stdout).prefix(4_096), as: UTF8.self)
+                )
+            }
+        }
+        if !report.converted.isEmpty { systemCalibrationReloader() }
+        return report
     }
 
     public nonisolated func verify(
@@ -502,6 +586,9 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         _ = try ArgyllCommandBuilder.requiredDisplayIndex(request.display)
         try validateInputFile(request.profileURL, extensions: ["icc", "icm"])
         _ = try validateICCProfile(request.profileURL)
+        if let calibrationURL = request.calibrationURL {
+            try validateInputFile(calibrationURL, extensions: ["cal"])
+        }
         let sessionDirectory = try prepareSessionDirectory(request.sessionDirectory)
         let installation = try requireInstallation()
         let base = sessionDirectory.appendingPathComponent("verification", isDirectory: false)
@@ -548,10 +635,24 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         try validateConsoleOutput(for: .dispread, result: readResult)
         continuation.yield(.artifactCreated(try artifact(kind: "verification-measurements", url: measurementURL)))
 
+        var checkedProfileURL = request.profileURL
+        if request.calibrationURL != nil {
+            let uncalibrated = sessionDirectory.appending(path: "verification-profile-without-calibration.icc")
+            try ensureOutputDoesNotExist(uncalibrated)
+            let removeInvocation = try ArgyllCommandBuilder.removeAppliedCalibration(
+                installation: installation,
+                profileURL: request.profileURL,
+                outputURL: uncalibrated
+            )
+            let removeResult = try await runOneShot(removeInvocation, workingDirectory: sessionDirectory, timeout: .seconds(5 * 60))
+            _ = try record(removeResult, label: "verification-applycal", in: sessionDirectory)
+            guard removeResult.exitCode == 0 else { throw processFailure(.applycal, removeResult) }
+            checkedProfileURL = uncalibrated
+        }
         let checkInvocation = try ArgyllCommandBuilder.profcheck(
             installation: installation,
             measurementURL: measurementURL,
-            profileURL: request.profileURL
+            profileURL: checkedProfileURL
         )
         let checkResult = try await runOneShot(
             checkInvocation,
@@ -1027,9 +1128,14 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         if profileClass != "mntr" {
             messages.append("Profile class is '\(profileClass)' rather than the expected display class 'mntr'.")
         }
-        if let data = try? Data(contentsOf: url), data.range(of: Data("vcgt".utf8)) == nil {
-            messages.append("Warning: the profile has no calibration curve (vcgt tag), so activating it will not apply the calibration.")
+        let data = try Data(contentsOf: url)
+        if ICCProfileEditor.hasTag(ICCProfileEditor.videoCardGammaSignature, in: data) {
+            throw ArgyllEngineError.malformedArtifact(
+                url,
+                reason: "The profile has a video-card curve (vcgt). LumaProfile never installs one, because macOS loads it into the display's signal on every wake."
+            )
         }
+        messages.append("Calibration is built into the profile's tone curves; nothing is loaded into the display's video signal.")
         return messages
     }
 

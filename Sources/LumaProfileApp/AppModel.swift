@@ -939,8 +939,9 @@ final class AppModel: ObservableObject {
     /// been zeroed (a black screen) and resets it. A display must read black
     /// on two checks in a row, so a brief fade by another app is ignored.
     /// The background guard keeps working when LumaProfile is closed and
-    /// after the Mac wakes. On by default; Settings can turn it off.
-    @Published var isBackgroundGuardOn = UserDefaults.standard.object(forKey: "backgroundDisplayGuard") as? Bool ?? true
+    /// after the Mac wakes. Off by default (profiles carry no vcgt since
+    /// 0.1.9); Settings can turn it on.
+    @Published var isBackgroundGuardOn = UserDefaults.standard.object(forKey: "backgroundDisplayGuard") as? Bool ?? false
     @Published var backgroundGuardProblem: String?
 
     func applyBackgroundGuardSetting() {
@@ -971,6 +972,7 @@ final class AppModel: ObservableObject {
             logs.append(LogRecord(level: "Warning", message: message))
             alert = AppAlert(title: "Damaged colour profile removed", message: message)
         }
+        convertEarlierProfiles()
         let leftovers = DisplayCurveGuard.restoreArgyllLeftovers()
         if !leftovers.isEmpty {
             logs.append(LogRecord(level: "Warning", message: "Restored \(leftovers.count) display profile(s) that ArgyllCMS had left swapped."))
@@ -988,6 +990,28 @@ final class AppModel: ObservableObject {
                 seenLastTime = []
                 guard !repaired.isEmpty else { continue }
                 self?.reportBlackScreenRepair(count: repaired.count)
+            }
+        }
+    }
+
+    /// Profiles made before 0.1.9 put their calibration into the display's
+    /// video signal (a vcgt tag), which macOS reloads on every wake. Rewrite
+    /// them so the calibration lives inside the profile instead; the screen
+    /// looks the same and nothing touches its signal again.
+    private func convertEarlierProfiles() {
+        guard let argyllEngine = engine as? ArgyllCalibrationEngine else { return }
+        Task { [weak self] in
+            let report = await argyllEngine.convertEarlierProfiles()
+            guard let self else { return }
+            if !report.converted.isEmpty {
+                let names = report.converted.map(\.lastPathComponent).joined(separator: ", ")
+                self.logs.append(LogRecord(level: "Info", message: "Updated \(report.converted.count) earlier profile(s) so they no longer touch the screen's video signal: \(names). Originals are kept in Application Support/LumaProfile/Profiles Before Conversion."))
+            }
+            if !report.failed.isEmpty {
+                let names = report.failed.map(\.url.lastPathComponent).joined(separator: ", ")
+                let message = "LumaProfile could not update \(report.failed.count == 1 ? "an earlier profile" : "\(report.failed.count) earlier profiles") (\(names)). Until you recalibrate, keep that screen on sRGB in System Settings → Displays."
+                self.logs.append(LogRecord(level: "Warning", message: message + " " + report.failed.map(\.reason).joined(separator: " | ")))
+                self.alert = AppAlert(title: "Recalibrate this screen", message: message)
             }
         }
     }

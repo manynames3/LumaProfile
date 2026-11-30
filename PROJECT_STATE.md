@@ -44,6 +44,7 @@
 ## Safety and recovery
 
 - The app runs without root privileges and installs profiles at user scope only after explicit confirmation.
+- Profiles never carry a `vcgt` (since 0.1.9). macOS reloads a vcgt into the display signal on every profile set and wake; that is the only way a profile can black out a screen. Calibration is folded into the tone curves with `applycal` (colprof reads a .ti3 copy whose embedded CAL is marked VIDEO_LUT_CALIBRATION_POSSIBLE "NO", because colprof ignores `-Y c:` for displays). The installer refuses vcgt profiles; earlier installed profiles are converted at launch; the Accuracy Check measures with `dispread -K` against `applycal -u` of the profile. Verified against real ArgyllCMS 3.5.0 in `Scripts/ci/profile-pipeline-smoke.sh`.
 - Generation does not change the ColorSync profile association. Because Argyll temporarily loads the run's calibration into the selected display VideoLUT for measurement, a generation-only terminal path asks ColorSync to reload calibration from the currently associated profile. `dispwin -L` is not used for this: on real hardware it could not read the ICC v4 profile macOS had associated and failed to set the VideoLUT.
 - The previously active profile is captured before any explicit activation.
 - Activation checks the selected display identity, candidate validity, and unchanged Before association, then confirms the resulting ColorSync association by readback before verification measurements begin.

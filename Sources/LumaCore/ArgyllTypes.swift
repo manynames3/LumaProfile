@@ -8,10 +8,11 @@ public enum ArgyllTool: String, CaseIterable, Codable, Hashable, Sendable {
     case colprof
     case profcheck
     case dispwin
+    case applycal
     case xicclu
 
     public static let requiredForP0: [ArgyllTool] = [
-        .spotread, .dispcal, .targen, .dispread, .colprof, .profcheck, .dispwin,
+        .spotread, .dispcal, .targen, .dispread, .colprof, .profcheck, .dispwin, .applycal,
     ]
 
     public var isRequiredForP0: Bool { Self.requiredForP0.contains(self) }

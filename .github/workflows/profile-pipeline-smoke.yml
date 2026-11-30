@@ -1,0 +1,18 @@
+name: Profile pipeline smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned ArgyllCMS
+        run: Scripts/fetch-argyllcms.sh
+      - name: Real ArgyllCMS run on a simulated display
+        run: Scripts/ci/profile-pipeline-smoke.sh

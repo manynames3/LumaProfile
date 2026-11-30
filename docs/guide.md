@@ -50,8 +50,8 @@ Developer ID signing and notarization are a future release-hardening step. Apple
 Public portfolio artifacts use a guarded wrapper around the same byte-preserving local packager:
 
 ```sh
-LUMAPROFILE_VERSION=0.1.8 \
-LUMAPROFILE_BUILD_NUMBER=9 \
+LUMAPROFILE_VERSION=0.1.9 \
+LUMAPROFILE_BUILD_NUMBER=10 \
 Scripts/package-github-release.sh
 ```
 
@@ -94,14 +94,20 @@ Once a session has activated its After profile, the result card offers a **Befor
 
 ## Black-screen safety
 
-**What went wrong.** On macOS, ArgyllCMS's `dispwin` makes a calibration "persistent" by renaming the display's current profile file to `<name>.orig`, writing a "Dispwin Temp" copy with a new calibration curve in its place, pointing ColorSync at it, then deleting the copy and renaming the original back (ArgyllCMS 3.5.0, `spectro/dispwin.c`). Any error or interruption after the first rename leaves the real profile replaced, and the screen goes black whenever macOS reloads it, including on wake with no app running. It only works on profiles the user can rename, which is exactly where LumaProfile installs its profiles. Separately, on a Mac with two displays, loading a calibration into one display's VideoLUT zeroed the main display's curve (reproduced with `dispwin -d2 file.cal` on macOS 27.2.1).
+**The rule (since 0.1.9).** A LumaProfile profile never carries a `vcgt` (video card gamma) tag. A `vcgt` is the only part of a colour profile that macOS loads into a display's video signal, and macOS reloads it every time the profile is set and every time the screen wakes. A wrong or zeroed load there is a black screen, with no app running. LumaProfile keeps the calibration instead by folding it into the profile's own tone curves with ArgyllCMS `applycal`, so ColorSync applies it while drawing and the video signal is never touched. On screen the result is the same: in CI, real ArgyllCMS 3.5.0 profiles built this way match the old profile + `vcgt` to within 0.16 ΔE at most (`Scripts/ci/profile-pipeline-smoke.sh`).
 
-**What LumaProfile does about it.**
+How it is enforced:
 
-- It never asks ArgyllCMS to write a display's curve or profile. Every ArgyllCMS launch is checked: `dispwin` may only be run as `dispwin -?` (to list displays), and `dispread` must use `-K` (calibration applied to patch values), never `-k`. Anything else is refused before the process starts. Calibration is reloaded through ColorSync, never `dispwin -L`.
-- Profiles it installs are locked (the macOS "Locked" flag), so no other process can rename or rewrite them. LumaProfile unlocks its own file only to remove it.
-- Profiles installed by earlier versions are checked every time LumaProfile starts and at every login: healthy ones are locked, and damaged ones (an ArgyllCMS "Dispwin Temp" copy, or a calibration curve that would show as black) are moved to `~/Library/Application Support/LumaProfile/Quarantined Profiles`, so macOS stops loading them.
-- A **black-screen guard** runs in the background as a login item, whether or not LumaProfile is open, and keeps running through sleep and wake. Every two seconds it reads each display's colour curve; a curve that is black on two checks in a row is repaired by switching that display to its default profile, then to the built-in sRGB profile if needed. The previous profile is put back only if it loads without going black. Every 30 seconds it also restores any profile ArgyllCMS left as `.orig`. It writes what it does to `~/Library/Logs/LumaProfile/display-guard.log`. It can be turned off in **Settings → Safety**; LumaProfile also runs the same check while its window is open.
+- `colprof` builds the profile from a copy of the measurements whose embedded calibration is marked "not for VideoLUT", so it writes no `vcgt`; `applycal` then folds the calibration into the tone curves. A built profile that still has a `vcgt` is rejected.
+- The installer refuses any profile with a `vcgt`. A profile from a run made before 0.1.9 gets a `vcgt`-free copy before it is installed.
+- Every time LumaProfile starts, profiles installed by earlier versions are converted the same way (the calibration curve is read from the `vcgt`, folded in, and the `vcgt` removed). Originals are kept in `~/Library/Application Support/LumaProfile/Profiles Before Conversion`.
+- The Accuracy Check measures patches through the calibration (`dispread -K`), exactly as ColorSync now draws them, and checks them against the profile with the calibration taken back out (`applycal -u`).
+
+Applications that ignore colour management draw unmanaged device values, so on those the screen looks uncalibrated, as it does with any profile-only calibration. Almost everything on macOS is colour-managed.
+
+**Earlier problem: ArgyllCMS rewriting profiles.** On macOS, ArgyllCMS's `dispwin` makes a calibration "persistent" by renaming the display's current profile file to `<name>.orig`, writing a "Dispwin Temp" copy with a new calibration curve in its place, then renaming it back (ArgyllCMS 3.5.0, `spectro/dispwin.c`). An interruption leaves the real profile replaced. Separately, on a Mac with two displays, loading a calibration into one display's VideoLUT zeroed the main display's curve (reproduced with `dispwin -d2 file.cal`). LumaProfile never asks ArgyllCMS to write a display's curve or profile: `dispwin` may only be run as `dispwin -?`, and `dispread` must use `-K`, never `-k`. Installed profiles are locked (the macOS "Locked" flag), and damaged profiles from earlier versions are moved to `~/Library/Application Support/LumaProfile/Quarantined Profiles`.
+
+**Optional guard.** **Settings → Safety → Black-screen guard** (off by default) runs a small background watcher that switches any screen whose colour curve goes black to a safe profile within a few seconds, and logs to `~/Library/Logs/LumaProfile/display-guard.log`. LumaProfile runs the same check while its window is open.
 
 ## Local data, privacy, and reports
 
