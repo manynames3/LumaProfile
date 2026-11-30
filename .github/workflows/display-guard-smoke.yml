@@ -1,8 +1,6 @@
 name: Display guard smoke
 
 on:
-  push:
-    branches: [safety-lockdown]
   workflow_dispatch:
 
 jobs:
