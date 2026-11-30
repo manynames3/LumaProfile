@@ -74,14 +74,12 @@ public enum ICCProfileEditor {
 
         var output = [UInt8](bytes[0..<128])
         output += bigEndian(UInt32(kept.count))
-        let tableEnd = 132 + kept.count * 12
         output += [UInt8](repeating: 0, count: kept.count * 12)
 
         var placed: [String: (offset: Int, size: Int)] = [:]  // keyed by source "offset:size" or replacement signature
         var entries: [(signature: String, offset: Int, size: Int)] = []
         func align() { while output.count % 4 != 0 { output.append(0) } }
         align()
-        precondition(output.count == tableEnd || output.count > tableEnd)
 
         for tag in kept {
             let key: String
