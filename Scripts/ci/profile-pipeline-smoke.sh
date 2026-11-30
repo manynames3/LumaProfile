@@ -44,35 +44,49 @@ import struct,sys
 d=open(sys.argv[1],"rb").read(); n=struct.unpack(">I",d[128:132])[0]
 sys.exit(0 if any(d[132+12*i:136+12*i]==b"vcgt" for i in range(n)) else 1)' "$1"; }
 
-avg_de() { "$bin/profcheck" -k "$1" "$2" | /usr/bin/sed -n 's/.*avg\. = \([0-9.]*\),.*/\1/p'; }
-
-# What matters on screen: for raw values the calibrated display actually
-# receives (cal(t)), the vcgt-free profile must predict the panel's colour.
-# Compares the profile with the simulated panel (ref.icc) at those values and
-# prints "average max" CIEDE76 in absolute Lab.
+# The invariant that matters: a vcgt-free profile must show exactly what the
+# old profile + its vcgt showed. The old pipeline drew device value t and the
+# vcgt turned it into cal(t); the new pipeline draws cal(t) itself.
 /usr/bin/python3 - <<'PY'
 import itertools
-def cal(x, c):
-    return [0.968 * x ** 1.04, 0.963 * x ** 1.02, 0.936 * x ** 0.97][c]
 steps = [i / 7 for i in range(8)]
-with open("raw-points.txt", "w") as f:
-    for r, g, b in itertools.product(steps, steps, steps):
-        f.write("%.6f %.6f %.6f\n" % (cal(r, 0), cal(g, 1), cal(b, 2)))
+cal = lambda v: (0.968 * v[0] ** 1.04, 0.963 * v[1] ** 1.02, 0.936 * v[2] ** 0.97)
+with open("t-points.txt", "w") as a, open("raw-points.txt", "w") as b:
+    for v in itertools.product(steps, steps, steps):
+        a.write("%.6f %.6f %.6f\n" % v)
+        b.write("%.6f %.6f %.6f\n" % cal(v))
 PY
-lab_of() { "$bin/xicclu" -ff -ia -pl "$1" < raw-points.txt | /usr/bin/awk -F'->' 'NF > 1 { n = split($NF, v, " "); print v[1], v[2], v[3] }'; }
-in_range_de() {
-  lab_of ref.icc > ref-lab.txt
-  lab_of "$1" > test-lab.txt
-  /usr/bin/paste -d' ' ref-lab.txt test-lab.txt | /usr/bin/awk '{ d = sqrt(($1-$4)^2 + ($2-$5)^2 + ($3-$6)^2); s += d; if (d > m) m = d; n++ } END { printf "%.3f %.3f\n", s / n, m }'
+values() { /usr/bin/awk -F'->' 'NF > 1 { n = split($NF, v, " "); print v[1], v[2], v[3] }'; }
+# Prints "forward-avg forward-max backward-max": colour difference (dE76) for
+# the same light on screen, and device-value difference when ColorSync goes
+# from a colour to the screen.
+equivalence() {
+  "$bin/xicclu" -ff -ia -pl "$1" < t-points.txt | values > old-lab.txt
+  "$bin/xicclu" -ff -ia -pl "$2" < raw-points.txt | values > new-lab.txt
+  "$bin/xicclu" -fb -ia -pl "$1" < old-lab.txt 2>/dev/null | values > old-dev.txt
+  "$bin/xicclu" -fb -ia -pl "$2" < old-lab.txt 2>/dev/null | values > new-dev.txt
+  /usr/bin/python3 - <<'PY'
+rows = lambda name: [list(map(float, l.split())) for l in open(name)]
+o, n = rows("old-lab.txt"), rows("new-lab.txt")
+de = [sum((x - y) ** 2 for x, y in zip(p, q)) ** 0.5 for p, q in zip(o, n)]
+od, nd = rows("old-dev.txt"), rows("new-dev.txt")
+cal = lambda v: (0.968 * max(v[0], 0) ** 1.04, 0.963 * max(v[1], 0) ** 1.02, 0.936 * max(v[2], 0) ** 0.97)
+dd = [max(abs(x - y) for x, y in zip(cal(p), q)) for p, q in zip(od, nd)]
+assert len(de) == 512 and len(dd) == 512, (len(de), len(dd))
+print("%.3f %.3f %.4f" % (sum(de) / len(de), max(de), max(dd)))
+PY
+}
+check() {  # label old new
+  read fwd_avg fwd_max back_max <<< "$(equivalence "$2" "$3")"
+  echo "$1: same screen light dE avg $fwd_avg max $fwd_max; colour-to-screen device difference max $back_max"
+  if (( fwd_avg > 0.2 || fwd_max > 1.0 || back_max > 0.005 )); then
+    echo "FAIL: $1 does not match the old profile + vcgt"; failures=$((failures+1))
+  fi
 }
 
 # Measured through the calibration, as dispread -K does.
 "$bin/targen" -d3 -e4 -B4 -s9 -g21 -f220 t >/dev/null
 "$bin/fakeread" -k cal.cal ref.icc t >/dev/null
-# Independent raw-device check set: what the panel does with no calibration.
-"$bin/targen" -d3 -e4 -B4 -s5 -g17 -f96 -q c >/dev/null
-"$bin/fakeread" ref.icc c >/dev/null
-
 failures=0
 for model in -as -am -aX; do
   echo "== model $model"
@@ -83,20 +97,14 @@ for model in -as -am -aX; do
   # LumaProfile's builder, run for real: no-VideoLUT copy of the cal, then applycal.
   "${LUMA_BUILD_HELPER[@]}" "$bin" "$work/cal.cal" "$work/t.ti3" "$work/new$model.icc" "$model"
   if has_vcgt "new$model.icc"; then echo "FAIL: new profile has a vcgt tag"; failures=$((failures+1)); else echo "ok: new profile has no vcgt tag"; fi
-  read new_avg new_max <<< "$(in_range_de "new$model.icc")"
-  read base_avg base_max <<< "$(in_range_de old.icc)"
-  echo "on-screen colours: new profile average dE $new_avg (max $new_max); old profile ignoring its vcgt would be $base_avg (max $base_max)"
-  echo "(full raw range incl. values a calibrated screen never receives: avg dE $(avg_de c.ti3 "new$model.icc"))"
-  if [[ "$model" != "-am" ]] && (( new_avg > 1.0 || new_max > 4.0 )); then echo "FAIL: new profile does not describe the panel"; failures=$((failures+1)); fi
+  check "new profile ($model)" old.icc "new$model.icc"
 done
 
 # Earlier profiles: LumaProfile rebuilds the cal from the vcgt and strips it.
 "$bin/colprof" -qh -as -Y "c:$work/cal.cal" -O earlier.icc t >/dev/null
 "${LUMA_MIGRATE_HELPER[@]}" "$bin" "$work/earlier.icc" "$work/migrated.icc"
 if has_vcgt migrated.icc; then echo "FAIL: migrated profile still has vcgt"; failures=$((failures+1)); else echo "ok: migrated profile has no vcgt tag"; fi
-read mig_avg mig_max <<< "$(in_range_de migrated.icc)"
-echo "on-screen colours: migrated profile average dE $mig_avg (max $mig_max)"
-if (( mig_avg > 1.0 || mig_max > 4.0 )); then echo "FAIL: migrated profile does not describe the panel"; failures=$((failures+1)); fi
+check "converted earlier profile" earlier.icc migrated.icc
 
 echo "failures: $failures"
 exit $failures
