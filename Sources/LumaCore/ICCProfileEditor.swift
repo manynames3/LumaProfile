@@ -185,16 +185,25 @@ public enum ICCProfileEditor {
         return text
     }
 
-    /// A copy of an ArgyllCMS `.cal` text with VIDEO_LUT_CALIBRATION_POSSIBLE
-    /// set to "NO", so `colprof` writes no `vcgt` tag from it.
-    public static func markingNotForVideoLUT(_ calibration: String) throws -> String {
-        var lines = calibration.components(separatedBy: "\n")
-        if let index = lines.firstIndex(where: { $0.hasPrefix("VIDEO_LUT_CALIBRATION_POSSIBLE") }) {
+    /// A copy of an ArgyllCMS `.cal` file, or of a `.ti3` carrying an
+    /// embedded calibration table, with that table's
+    /// VIDEO_LUT_CALIBRATION_POSSIBLE set to "NO". `colprof` builds display
+    /// profiles from the calibration embedded in the `.ti3` (ArgyllCMS 3.5.0
+    /// ignores `-Y c:` for displays) and writes no `vcgt` when it is "NO".
+    public static func markingNotForVideoLUT(_ text: String) throws -> String {
+        var lines = text.components(separatedBy: "\n")
+        func trimmed(_ line: String) -> String { line.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let start = lines.firstIndex(where: { trimmed($0) == "CAL" }) else {
+            throw EditError.malformed("no calibration table was found")
+        }
+        let end = lines[start...].firstIndex(where: { trimmed($0) == "END_DATA" }) ?? lines.endIndex
+        let table = start ..< end
+        if let index = lines[table].firstIndex(where: { trimmed($0).hasPrefix("VIDEO_LUT_CALIBRATION_POSSIBLE") }) {
             lines[index] = "VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\""
             return lines.joined(separator: "\n")
         }
-        guard let index = lines.firstIndex(where: { $0.hasPrefix("NUMBER_OF_FIELDS") }) else {
-            throw EditError.malformed("the calibration file has no data table")
+        guard let index = lines[table].firstIndex(where: { trimmed($0).hasPrefix("NUMBER_OF_FIELDS") }) else {
+            throw EditError.malformed("the calibration table has no data")
         }
         lines.insert(contentsOf: [
             "KEYWORD \"VIDEO_LUT_CALIBRATION_POSSIBLE\"",

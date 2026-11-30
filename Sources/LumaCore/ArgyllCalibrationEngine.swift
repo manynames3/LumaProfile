@@ -270,19 +270,20 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         try ensureOutputDoesNotExist(request.outputURL)
         let installation = try requireInstallation()
 
-        // The profile never carries a vcgt (video-card curve): colprof gets a
-        // copy of the calibration marked "not for VideoLUT", and applycal then
-        // folds the calibration into the profile's own tone curves. macOS
-        // applies those while drawing and never loads anything into the
-        // display's video signal for this profile. See VideoSignalFreeProfile.
+        // The profile never carries a vcgt (video-card curve): colprof reads
+        // a copy of the measurements whose embedded calibration is marked
+        // "not for VideoLUT", and applycal then folds the calibration into
+        // the profile's own tone curves. macOS applies those while drawing
+        // and never loads anything into the display's video signal for this
+        // profile. See VideoSignalFreeProfile.
         let stem = request.outputURL.deletingPathExtension().lastPathComponent
-        let noVideoLUTCalibration = sessionDirectory.appending(path: "\(stem)-no-videolut.cal")
+        let noVideoLUTMeasurements = sessionDirectory.appending(path: "\(stem)-no-videolut.ti3")
         let colprofOutput = sessionDirectory.appending(path: "\(stem)-before-applycal.icc")
-        try ensureOutputDoesNotExist(noVideoLUTCalibration)
+        try ensureOutputDoesNotExist(noVideoLUTMeasurements)
         try ensureOutputDoesNotExist(colprofOutput)
-        try VideoSignalFreeProfile.writeNoVideoLUTCopy(of: request.calibrationURL, to: noVideoLUTCalibration)
+        try VideoSignalFreeProfile.writeNoVideoLUTCopy(of: request.measurementURL, to: noVideoLUTMeasurements)
         var colprofRequest = request
-        colprofRequest.calibrationURL = noVideoLUTCalibration
+        colprofRequest.measurementURL = noVideoLUTMeasurements
         colprofRequest.outputURL = colprofOutput
         let invocation = try ArgyllCommandBuilder.colprof(installation: installation, request: colprofRequest)
         let result = try await runOneShot(

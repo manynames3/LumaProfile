@@ -26,10 +26,11 @@ public enum VideoSignalFreeProfile {
         }
     }
 
-    /// Writes a copy of `calibrationURL` that ArgyllCMS will not put into a
-    /// VideoLUT. Pass it to `colprof -Y c:` so the built profile has no vcgt.
-    public static func writeNoVideoLUTCopy(of calibrationURL: URL, to destination: URL) throws {
-        let text = try String(contentsOf: calibrationURL, encoding: .utf8)
+    /// Writes a copy of a `.ti3` (or `.cal`) whose embedded calibration
+    /// ArgyllCMS will not put into a VideoLUT. Build the profile from this
+    /// copy so `colprof` writes no vcgt.
+    public static func writeNoVideoLUTCopy(of source: URL, to destination: URL) throws {
+        let text = try String(contentsOf: source, encoding: .utf8)
         try ICCProfileEditor.markingNotForVideoLUT(text).write(to: destination, atomically: true, encoding: .utf8)
     }
 

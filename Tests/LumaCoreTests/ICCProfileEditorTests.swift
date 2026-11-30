@@ -95,6 +95,34 @@ struct ICCProfileEditorTests {
         #expect(flag < fields)
 
         #expect(throws: ICCProfileEditor.EditError.self) { try ICCProfileEditor.markingNotForVideoLUT("CAL\n") }
+        #expect(throws: ICCProfileEditor.EditError.self) { try ICCProfileEditor.markingNotForVideoLUT("CTI3\nNUMBER_OF_FIELDS 4\n") }
+    }
+
+    @Test
+    func measurementFileMarksOnlyItsCalibrationTable() throws {
+        // Synthetic two-table .ti3 shape: measurement table, then embedded CAL.
+        let ti3 = """
+        CTI3
+        KEYWORD "VIDEO_LUT_CALIBRATION_POSSIBLE"
+        VIDEO_LUT_CALIBRATION_POSSIBLE "YES"
+        NUMBER_OF_FIELDS 7
+        BEGIN_DATA
+        1 0 0 0 0 0 0
+        END_DATA
+        CAL
+        KEYWORD "DEVICE_CLASS"
+        DEVICE_CLASS "DISPLAY"
+        NUMBER_OF_FIELDS 4
+        BEGIN_DATA
+        0 0 0 0
+        END_DATA
+        """
+        let marked = try ICCProfileEditor.markingNotForVideoLUT(ti3).components(separatedBy: "\n")
+        #expect(marked[2] == "VIDEO_LUT_CALIBRATION_POSSIBLE \"YES\"")
+        let calStart = try #require(marked.firstIndex(of: "CAL"))
+        let flag = try #require(marked.firstIndex(of: "VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\""))
+        #expect(flag > calStart)
+        #expect(marked[flag + 1] == "NUMBER_OF_FIELDS 4")
     }
 
     @Test
