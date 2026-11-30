@@ -52,7 +52,7 @@ struct SettingsView: View {
             } header: {
                 Text("Safety")
             } footer: {
-                Text("Runs quietly in the background, even when LumaProfile is closed and after your Mac wakes. If a screen's colour curve ever goes black, it switches that screen to a safe colour profile within a few seconds. macOS lists it under Login Items as LumaProfile. Recommended: keep it on.")
+                Text("Off by default. LumaProfile profiles never change your screen's video signal, so they can't black out a screen. Turn this on only if you want an extra watcher: it runs in the background, even when LumaProfile is closed, and switches any screen whose colour goes black to a safe profile within a few seconds. macOS lists it under Login Items as LumaProfile.")
             }
 
             Section("Measurement") {

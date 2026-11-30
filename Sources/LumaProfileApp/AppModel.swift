@@ -939,8 +939,9 @@ final class AppModel: ObservableObject {
     /// been zeroed (a black screen) and resets it. A display must read black
     /// on two checks in a row, so a brief fade by another app is ignored.
     /// The background guard keeps working when LumaProfile is closed and
-    /// after the Mac wakes. On by default; Settings can turn it off.
-    @Published var isBackgroundGuardOn = UserDefaults.standard.object(forKey: "backgroundDisplayGuard") as? Bool ?? true
+    /// after the Mac wakes. Off by default (profiles carry no vcgt since
+    /// 0.1.9); Settings can turn it on.
+    @Published var isBackgroundGuardOn = UserDefaults.standard.object(forKey: "backgroundDisplayGuard") as? Bool ?? false
     @Published var backgroundGuardProblem: String?
 
     func applyBackgroundGuardSetting() {
