@@ -2,7 +2,8 @@ name: Profile pipeline smoke
 
 on:
   push:
-    branches: [profile-only-calibration]
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 jobs:
