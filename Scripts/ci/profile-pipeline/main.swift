@@ -7,11 +7,13 @@ import Foundation
 let arguments = CommandLine.arguments
 let bin = URL(fileURLWithPath: arguments[2], isDirectory: true)
 
-let run: VideoSignalFreeProfile.ToolRunner = { tool, toolArguments in
+let run: VideoSignalFreeProfile.ToolRunner = { @Sendable tool, toolArguments in
     let process = Process()
     process.executableURL = bin.appending(path: tool)
     process.arguments = toolArguments
-    process.standardOutput = FileHandle.nullDevice
+    if ProcessInfo.processInfo.environment["PIPELINE_VERBOSE"] == nil {
+        process.standardOutput = FileHandle.nullDevice
+    }
     try process.run()
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
@@ -32,7 +34,11 @@ case "build":
     try VideoSignalFreeProfile.writeNoVideoLUTCopy(of: calibration, to: noVideoLUT)
     try await run("colprof", ["-qh", arguments[6], "-D", "LumaProfile smoke", "-Y", "c:\(noVideoLUT.path)", "-O", before.path, ti3.deletingPathExtension().path])
     guard !ICCProfileEditor.hasTag("vcgt", in: try Data(contentsOf: before)) else {
-        print("FAIL: colprof wrote a vcgt despite the no-VideoLUT calibration"); exit(1)
+        print("FAIL: colprof wrote a vcgt despite the no-VideoLUT calibration")
+        print(try String(contentsOf: noVideoLUT, encoding: .utf8).prefix(600))
+        setenv("PIPELINE_VERBOSE", "1", 1)
+        try? await run("colprof", ["-v", "-qh", arguments[6], "-Y", "c:\(noVideoLUT.path)", "-O", work.appending(path: "again.icc").path, ti3.deletingPathExtension().path])
+        exit(1)
     }
     try await VideoSignalFreeProfile.finish(colprofOutput: before, calibrationURL: calibration, outputURL: output, workingDirectory: work, run: run)
     let description = try ICCProfileEditor.tagData("desc", in: try Data(contentsOf: output))!

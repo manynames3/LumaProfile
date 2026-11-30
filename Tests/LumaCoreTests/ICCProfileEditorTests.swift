@@ -91,14 +91,19 @@ struct ICCProfileEditorTests {
         let lines = inserted.components(separatedBy: "\n")
         let flag = try #require(lines.firstIndex(of: "VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\""))
         #expect(lines[flag - 1] == "KEYWORD \"VIDEO_LUT_CALIBRATION_POSSIBLE\"")
-        #expect(flag < try #require(lines.firstIndex(of: "NUMBER_OF_FIELDS 4")))
+        let fields = try #require(lines.firstIndex(of: "NUMBER_OF_FIELDS 4"))
+        #expect(flag < fields)
 
         #expect(throws: ICCProfileEditor.EditError.self) { try ICCProfileEditor.markingNotForVideoLUT("CAL\n") }
     }
 
     @Test
     func calibrationFileHoldsTheCurves() {
-        let curves = (0..<3).map { channel in (0..<256).map { Double($0) / 255 * (0.9 + 0.01 * Double(channel)) } }
+        var curves: [[Double]] = []
+        for channel in 0..<3 {
+            let scale = 0.9 + 0.01 * Double(channel)
+            curves.append((0..<256).map { (index: Int) -> Double in Double(index) / 255 * scale })
+        }
         let text = ICCProfileEditor.calibrationFile(curves: curves)
         #expect(text.contains("VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\""))
         #expect(text.contains("NUMBER_OF_SETS 256"))
