@@ -35,8 +35,6 @@ public protocol CalibrationEngine: Sendable {
     func calibrate(_ request: CalibrationRequest) -> AsyncThrowingStream<CalibrationEvent, Error>
     func characterize(_ request: CharacterizationRequest) -> AsyncThrowingStream<CharacterizationEvent, Error>
     func buildProfile(_ request: ProfileBuildRequest) async throws -> ICCProfileArtifact
-    /// A copy of `profileURL` with no vcgt (or `profileURL` if it has none).
-    func videoSignalFreeProfile(_ profileURL: URL) async throws -> URL
     func verify(_ request: VerificationRequest) -> AsyncThrowingStream<VerificationEvent, Error>
     func restoreActiveProfileCalibration(for display: PhysicalDisplay, sessionDirectory: URL) async throws
     func acknowledgeUserAction(id: String) async throws
@@ -44,17 +42,6 @@ public protocol CalibrationEngine: Sendable {
 }
 
 extension CalibrationEngine {
-    /// A profile safe to install: `profileURL` itself when it carries no
-    /// vcgt. Engines that can fold a vcgt into the tone curves override this.
-    public func videoSignalFreeProfile(_ profileURL: URL) async throws -> URL {
-        guard let data = try? Data(contentsOf: profileURL),
-              ICCProfileEditor.hasTag(ICCProfileEditor.videoCardGammaSignature, in: data)
-        else { return profileURL }
-        throw ArgyllEngineError.invalidRequest(
-            "\(profileURL.lastPathComponent) has a video-card curve (vcgt). Recalibrate this display to make a new profile."
-        )
-    }
-
     /// Fallback for engines without a persistent meter session.
     public func measureContinuously(
         _ request: SpotMeasurementRequest,

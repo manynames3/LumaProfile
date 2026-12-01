@@ -20,6 +20,8 @@ public enum ExistingProfileSecurity {
         case healthy
         case argyllTemporaryCopy
         case blackCurve
+        /// A vcgt that fails `VideoCurveSafety` for another reason.
+        case unsafeCurve
     }
 
     public static var profileDirectory: URL {
@@ -52,7 +54,7 @@ public enum ExistingProfileSecurity {
                 } else if (try? fileManager.setAttributes([.immutable: true], ofItemAtPath: url.path)) != nil {
                     report.locked.append(url)
                 }
-            case .argyllTemporaryCopy, .blackCurve:
+            case .argyllTemporaryCopy, .blackCurve, .unsafeCurve:
                 try? fileManager.setAttributes([.immutable: false], ofItemAtPath: url.path)
                 try? fileManager.createDirectory(at: quarantineDirectory, withIntermediateDirectories: true)
                 var destination = quarantineDirectory.appending(path: name)
@@ -69,69 +71,10 @@ public enum ExistingProfileSecurity {
         return report
     }
 
-    public struct ConversionReport: Sendable {
-        public var converted: [URL] = []
-        public var failed: [(url: URL, reason: String)] = []
-        public init() {}
-    }
-
-    public static var conversionBackupDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Application Support/LumaProfile/Profiles Before Conversion", directoryHint: .isDirectory)
-    }
-
-    /// Rewrites every earlier LumaProfile profile that still carries a vcgt
-    /// (video-card curve) so it no longer does, keeping its calibration by
-    /// folding it into the tone curves (see VideoSignalFreeProfile). The
-    /// original is kept in `backupDirectory`. Damaged profiles are left to
-    /// `secure`, which should run first and quarantines them.
-    public static func convertToVideoSignalFree(
-        profileDirectory: URL = profileDirectory,
-        backupDirectory: URL = conversionBackupDirectory,
-        workingDirectory: URL,
-        run: VideoSignalFreeProfile.ToolRunner
-    ) async -> ConversionReport {
-        let fileManager = FileManager.default
-        var report = ConversionReport()
-        guard let names = try? fileManager.contentsOfDirectory(atPath: profileDirectory.path) else { return report }
-        for name in names.sorted() {
-            let url = profileDirectory.appending(path: name)
-            guard ["icc", "icm"].contains(url.pathExtension.lowercased()),
-                  let data = try? Data(contentsOf: url),
-                  condition(of: data) == .healthy,
-                  ICCProfileEditor.hasTag(ICCProfileEditor.videoCardGammaSignature, in: data)
-            else { continue }
-            do {
-                guard let converted = try await VideoSignalFreeProfile.converted(
-                    data,
-                    workingDirectory: workingDirectory,
-                    run: run
-                ) else { continue }
-                try fileManager.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
-                var backup = backupDirectory.appending(path: name)
-                var suffix = 2
-                while fileManager.fileExists(atPath: backup.path) {
-                    backup = backupDirectory.appending(path: "\(url.deletingPathExtension().lastPathComponent)-\(suffix).\(url.pathExtension)")
-                    suffix += 1
-                }
-                try data.write(to: backup)
-                try? fileManager.setAttributes([.immutable: false], ofItemAtPath: url.path)
-                try converted.write(to: url, options: .atomic)
-                try? fileManager.setAttributes([.immutable: true], ofItemAtPath: url.path)
-                guard VideoSignalFreeProfile.isFree(url) else {
-                    throw VideoSignalFreeProfile.ProfileError.stillHasVideoCurve(url)
-                }
-                report.converted.append(url)
-            } catch {
-                report.failed.append((url, String(describing: error)))
-            }
-        }
-        return report
-    }
-
     public static func condition(of data: Data) -> Condition {
         if data.range(of: Data("Dispwin Temp".utf8)) != nil { return .argyllTemporaryCopy }
         if let curveMaximum = calibrationCurveMaximum(in: data), curveMaximum < 0.05 { return .blackCurve }
+        if !VideoCurveSafety.validate(data).isSafe { return .unsafeCurve }
         return .healthy
     }
 

@@ -65,7 +65,7 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .task {
-            model.startBlackScreenWatchdog()
+            model.runLaunchChecks()
             await model.load()
         }
         .alert(item: $model.alert) { alert in

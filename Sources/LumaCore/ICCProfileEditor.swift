@@ -1,13 +1,7 @@
 import Foundation
 
-/// Small, strict reader and rewriter for ICC profile tag tables.
-///
-/// LumaProfile never ships a profile with a `vcgt` (video card gamma) tag.
-/// macOS loads a `vcgt` into the display's video signal every time the
-/// profile is set and every time the screen wakes; that is the only way a
-/// colour profile can turn a whole screen black. Calibration is folded into
-/// the profile's own curves instead (ArgyllCMS `applycal`), so macOS applies
-/// it while drawing and the video signal is never touched.
+/// Small, strict reader for ICC profile tag tables and the `vcgt`
+/// (video card gamma) calibration curve that macOS loads into a display.
 public enum ICCProfileEditor {
     public enum EditError: Error, Equatable, CustomStringConvertible {
         case malformed(String)
@@ -61,59 +55,6 @@ public enum ICCProfileEditor {
         return Data(data[data.startIndex + tag.offset ..< data.startIndex + tag.offset + tag.size])
     }
 
-    /// Rewrites the profile with `removing` tags dropped and `replacing` tags'
-    /// data swapped in. Tags that shared data keep sharing it. The header's
-    /// profile ID is cleared because the bytes it hashed have changed.
-    public static func rewrite(
-        _ data: Data,
-        removing: Set<String> = [],
-        replacing: [String: Data] = [:]
-    ) throws -> Data {
-        let bytes = [UInt8](data)
-        let kept = try tags(in: data).filter { !removing.contains($0.signature) }
-
-        var output = [UInt8](bytes[0..<128])
-        output += bigEndian(UInt32(kept.count))
-        output += [UInt8](repeating: 0, count: kept.count * 12)
-
-        var placed: [String: (offset: Int, size: Int)] = [:]  // keyed by source "offset:size" or replacement signature
-        var entries: [(signature: String, offset: Int, size: Int)] = []
-        func align() { while output.count % 4 != 0 { output.append(0) } }
-        align()
-
-        for tag in kept {
-            let key: String
-            let payload: [UInt8]
-            if let replacement = replacing[tag.signature] {
-                key = "replace:\(tag.signature)"
-                payload = [UInt8](replacement)
-            } else {
-                key = "\(tag.offset):\(tag.size)"
-                payload = Array(bytes[tag.offset ..< tag.offset + tag.size])
-            }
-            if let existing = placed[key] {
-                entries.append((tag.signature, existing.offset, existing.size))
-                continue
-            }
-            align()
-            let offset = output.count
-            output += payload
-            placed[key] = (offset, payload.count)
-            entries.append((tag.signature, offset, payload.count))
-        }
-        align()
-
-        for (index, entry) in entries.enumerated() {
-            let position = 132 + index * 12
-            output.replaceSubrange(position ..< position + 4, with: Array(entry.signature.utf8.prefix(4)))
-            output.replaceSubrange(position + 4 ..< position + 8, with: bigEndian(UInt32(entry.offset)))
-            output.replaceSubrange(position + 8 ..< position + 12, with: bigEndian(UInt32(entry.size)))
-        }
-        output.replaceSubrange(0..<4, with: bigEndian(UInt32(output.count)))
-        output.replaceSubrange(84..<100, with: [UInt8](repeating: 0, count: 16))
-        return Data(output)
-    }
-
     /// The profile's `vcgt` curves as 256 samples per channel (red, green,
     /// blue, 0...1), or nil when there is no `vcgt` tag. Table and formula
     /// forms are both read.
@@ -153,65 +94,6 @@ public enum ICCProfileEditor {
         }
     }
 
-    /// An ArgyllCMS `.cal` file holding the given curves (256 samples per
-    /// channel), marked as not loadable into a VideoLUT.
-    public static func calibrationFile(curves: [[Double]]) -> String {
-        var text = """
-        CAL
-
-        DESCRIPTOR "Argyll Device Calibration State"
-        ORIGINATOR "LumaProfile"
-        KEYWORD "DEVICE_CLASS"
-        DEVICE_CLASS "DISPLAY"
-        KEYWORD "COLOR_REP"
-        COLOR_REP "RGB"
-        KEYWORD "VIDEO_LUT_CALIBRATION_POSSIBLE"
-        VIDEO_LUT_CALIBRATION_POSSIBLE "NO"
-
-        NUMBER_OF_FIELDS 4
-        BEGIN_DATA_FORMAT
-        RGB_I RGB_R RGB_G RGB_B
-        END_DATA_FORMAT
-
-        NUMBER_OF_SETS 256
-        BEGIN_DATA
-
-        """
-        for index in 0..<256 {
-            let values = [Double(index) / 255] + (0..<3).map { min(max(curves[$0][index], 0), 1) }
-            text += values.map { String(format: "%.7f", $0) }.joined(separator: " ") + "\n"
-        }
-        text += "END_DATA\n"
-        return text
-    }
-
-    /// A copy of an ArgyllCMS `.cal` file, or of a `.ti3` carrying an
-    /// embedded calibration table, with that table's
-    /// VIDEO_LUT_CALIBRATION_POSSIBLE set to "NO". `colprof` builds display
-    /// profiles from the calibration embedded in the `.ti3` (ArgyllCMS 3.5.0
-    /// ignores `-Y c:` for displays) and writes no `vcgt` when it is "NO".
-    public static func markingNotForVideoLUT(_ text: String) throws -> String {
-        var lines = text.components(separatedBy: "\n")
-        func trimmed(_ line: String) -> String { line.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard let start = lines.firstIndex(where: { trimmed($0) == "CAL" }) else {
-            throw EditError.malformed("no calibration table was found")
-        }
-        let end = lines[start...].firstIndex(where: { trimmed($0) == "END_DATA" }) ?? lines.endIndex
-        let table = start ..< end
-        if let index = lines[table].firstIndex(where: { trimmed($0).hasPrefix("VIDEO_LUT_CALIBRATION_POSSIBLE") }) {
-            lines[index] = "VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\""
-            return lines.joined(separator: "\n")
-        }
-        guard let index = lines[table].firstIndex(where: { trimmed($0).hasPrefix("NUMBER_OF_FIELDS") }) else {
-            throw EditError.malformed("the calibration table has no data")
-        }
-        lines.insert(contentsOf: [
-            "KEYWORD \"VIDEO_LUT_CALIBRATION_POSSIBLE\"",
-            "VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\"",
-        ], at: index)
-        return lines.joined(separator: "\n")
-    }
-
     private static func resample(_ values: [Double], to count: Int) -> [Double] {
         guard values.count != count else { return values }
         return (0..<count).map { index in
@@ -233,7 +115,4 @@ public enum ICCProfileEditor {
         return Int(bytes[offset]) << 8 | Int(bytes[offset + 1])
     }
 
-    private static func bigEndian(_ value: UInt32) -> [UInt8] {
-        [UInt8(value >> 24 & 0xFF), UInt8(value >> 16 & 0xFF), UInt8(value >> 8 & 0xFF), UInt8(value & 0xFF)]
-    }
 }

@@ -12,6 +12,7 @@ public enum ProfileInstallerError: LocalizedError, Sendable {
     case profileAssociationChanged
     case associationFailed
     case rollbackFailed
+    case screenWentDark
 
     public var errorDescription: String? {
         switch self {
@@ -33,6 +34,8 @@ public enum ProfileInstallerError: LocalizedError, Sendable {
             "ColorSync could not associate the profile with the selected display."
         case .rollbackFailed:
             "ColorSync could not restore the selected display's previous profile."
+        case .screenWentDark:
+            "Switching on the new profile darkened a screen, so LumaProfile put the previous profile back. Nothing was changed."
         }
     }
 }
@@ -146,6 +149,7 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
             throw ProfileInstallerError.profileAssociationChanged
         }
 
+        let darkBefore = Self.darkDisplayIDs()
         do {
             try setProfile(record.installedProfileURL, for: display, failure: .associationFailed)
         } catch {
@@ -156,7 +160,11 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
         // Reloads calibration tables from each display's already-associated
         // ColorSync profile. Association itself remains scoped to `display`.
         CGDisplayRestoreColorSyncSettings()
-        guard await verifyAssociation(record.installedProfileURL, for: display) else {
+        let associated = await verifyAssociation(record.installedProfileURL, for: display)
+        // Read back every display's loaded curve: switching this profile on
+        // must not leave any screen dark. If it does, put the old one back.
+        let darkened = associated ? await Self.displaysThatTurnedDark(from: darkBefore) : []
+        guard associated, darkened.isEmpty else {
             var restorationVerified = false
             do {
                 try setProfile(record.previousProfileURL, for: display, failure: .rollbackFailed)
@@ -171,7 +179,7 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
             }
             if restorationVerified {
                 removeInstalledCandidateIfOwned(at: record.installedProfileURL)
-                throw ProfileInstallerError.associationFailed
+                throw darkened.isEmpty ? ProfileInstallerError.associationFailed : ProfileInstallerError.screenWentDark
             }
             var recoveryRecord = record
             recoveryRecord.activationStatus = .restorationRequired
@@ -272,15 +280,6 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
     }
 
     private func validateProfile(at url: URL) throws {
-        // Hard rule: LumaProfile never installs a profile with a vcgt. macOS
-        // loads a vcgt into the display's video signal on every wake, and
-        // that is the only way a profile can black out a screen.
-        if let data = try? Data(contentsOf: url),
-           ICCProfileEditor.hasTag(ICCProfileEditor.videoCardGammaSignature, in: data) {
-            throw ProfileInstallerError.invalidProfile(
-                "it has a video-card curve (vcgt), which LumaProfile never installs"
-            )
-        }
         guard fileManager.fileExists(atPath: url.path) else {
             throw ProfileInstallerError.invalidProfile("The file does not exist.")
         }
@@ -290,6 +289,12 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
             throw ProfileInstallerError.invalidProfile(detail)
         }
         _ = unmanagedProfile.takeRetainedValue()
+        // Hard gate: never install a calibration curve that could make a
+        // screen dark. macOS loads it at every profile change and wake.
+        let data = try Data(contentsOf: url)
+        if case .unsafe(let reason) = VideoCurveSafety.validate(data) {
+            throw ProfileInstallerError.invalidProfile("LumaProfile will not install it: \(reason).")
+        }
     }
 
     private func uniqueDestination(for source: URL) -> URL {
@@ -386,22 +391,48 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
         try? fileManager.setAttributes([.immutable: locked], ofItemAtPath: url.path)
     }
 
-    private func setProfile(
-        _ url: URL?,
-        for display: PhysicalDisplay,
-        failure: ProfileInstallerError
-    ) throws {
-        guard let displayUUID = CGDisplayCreateUUIDFromDisplayID(display.cgDisplayID)?.takeRetainedValue() else {
-            throw ProfileInstallerError.displayDisconnected
+    /// End values (red, green, blue) of each active display's loaded curve.
+    static func loadedCurveEnds() -> [CGDirectDisplayID: [Double]] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return [:] }
+        var result: [CGDirectDisplayID: [Double]] = [:]
+        for id in ids.prefix(Int(count)) where CGDisplayIsAsleep(id) == 0 {
+            var red = [CGGammaValue](repeating: 0, count: 1024), green = red, blue = red
+            var samples: UInt32 = 0
+            guard CGGetDisplayTransferByTable(id, 1024, &red, &green, &blue, &samples) == .success,
+                  samples > 0 else { continue }
+            let last = Int(samples) - 1
+            result[id] = [Double(red[last]), Double(green[last]), Double(blue[last])]
         }
+        return result
+    }
 
+    static func darkDisplayIDs() -> Set<CGDirectDisplayID> {
+        Set(loadedCurveEnds().filter { VideoCurveSafety.isDark(endValues: $0.value) }.keys)
+    }
+
+    /// Displays that are dark now but were not in `before`, re-read for up to
+    /// about two seconds so a curve still being loaded is not mistaken.
+    static func displaysThatTurnedDark(from before: Set<CGDirectDisplayID>) async -> Set<CGDirectDisplayID> {
+        var dark = darkDisplayIDs().subtracting(before)
+        for _ in 0..<8 where !dark.isEmpty {
+            try? await Task.sleep(for: .milliseconds(250))
+            dark = darkDisplayIDs().subtracting(before)
+        }
+        return dark
+    }
+
+    /// Sets (or, with nil, clears) the user's custom profile for a display.
+    static func assign(_ url: URL?, to displayID: CGDirectDisplayID) -> Bool {
         guard
+            let displayUUID = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue(),
             let defaultProfileKey = kColorSyncDeviceDefaultProfileID?.takeUnretainedValue(),
             let userScopeKey = kColorSyncProfileUserScope?.takeUnretainedValue(),
             let hostScopeKey = kColorSyncProfileHostScope?.takeUnretainedValue(),
             let displayClass = kColorSyncDisplayDeviceClass?.takeUnretainedValue()
         else {
-            throw failure
+            return false
         }
         let profileValue: Any = url.map { $0 as CFURL } ?? kCFNull!
         let values: NSDictionary = [
@@ -409,13 +440,19 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
             userScopeKey as String: kCFPreferencesCurrentUser,
             hostScopeKey as String: kCFPreferencesCurrentHost,
         ]
-        guard ColorSyncDeviceSetCustomProfiles(
-            displayClass,
-            displayUUID,
-            values
-        ) else {
-            throw failure
+        return ColorSyncDeviceSetCustomProfiles(displayClass, displayUUID, values)
+    }
+
+    private func setProfile(
+        _ url: URL?,
+        for display: PhysicalDisplay,
+        failure: ProfileInstallerError
+    ) throws {
+        guard CGDisplayCreateUUIDFromDisplayID(display.cgDisplayID) != nil else {
+            throw ProfileInstallerError.displayDisconnected
         }
+        guard Self.assign(url, to: display.cgDisplayID) else { throw failure }
+    }
     }
 
     private func verifyAssociation(

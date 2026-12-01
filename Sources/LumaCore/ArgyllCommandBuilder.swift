@@ -135,11 +135,6 @@ public enum ArgyllCommandBuilder {
             mode: request.mode,
             geometry: request.target.patchGeometry
         )
-        if let calibrationURL = request.calibrationURL {
-            // Draw each patch as ColorSync would: through the calibration
-            // that the profile carries in its tone curves. Never `-k`.
-            arguments += ["-K", try absoluteFilePath(calibrationURL, expectedExtension: "cal")]
-        }
         arguments.append(try basePath(inputOutputBaseURL, removingExtension: "ti1"))
         return ArgyllInvocation(
             tool: .dispread,
@@ -191,25 +186,6 @@ public enum ArgyllCommandBuilder {
                 "-k", "-v2",
                 try absoluteFilePath(measurementURL, expectedExtension: "ti3"),
                 try absoluteFilePath(profileURL, allowedExtensions: ["icc", "icm"]),
-            ]
-        )
-    }
-
-    /// `applycal -u`: the profile with its applied calibration taken back
-    /// out of the tone curves, for checking measurements taken through that
-    /// calibration.
-    public static func removeAppliedCalibration(
-        installation: ArgyllInstallation,
-        profileURL: URL,
-        outputURL: URL
-    ) throws -> ArgyllInvocation {
-        ArgyllInvocation(
-            tool: .applycal,
-            executableURL: try installation.executable(for: .applycal),
-            arguments: [
-                "-u",
-                try absoluteFilePath(profileURL, allowedExtensions: ["icc", "icm"]),
-                try absoluteOutputPath(outputURL, allowedExtensions: ["icc", "icm"]),
             ]
         )
     }

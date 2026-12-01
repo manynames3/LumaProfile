@@ -468,10 +468,6 @@ public struct VerificationRequest: Sendable {
     public var target: CalibrationTarget
     public var correction: DisplayCorrection?
     public var mode: MeasurementMode
-    /// The run's calibration. The profile carries it in its tone curves, so
-    /// patches are measured through it (`dispread -K`) exactly as ColorSync
-    /// would draw them, and checked against the profile without it.
-    public var calibrationURL: URL?
 
     public init(
         sessionDirectory: URL,
@@ -480,8 +476,7 @@ public struct VerificationRequest: Sendable {
         profileURL: URL,
         target: CalibrationTarget,
         correction: DisplayCorrection? = nil,
-        mode: MeasurementMode = .auto,
-        calibrationURL: URL? = nil
+        mode: MeasurementMode = .auto
     ) {
         self.sessionDirectory = sessionDirectory
         self.display = display
@@ -490,7 +485,6 @@ public struct VerificationRequest: Sendable {
         self.target = target
         self.correction = correction
         self.mode = mode
-        self.calibrationURL = calibrationURL
     }
 }
 

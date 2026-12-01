@@ -701,8 +701,6 @@ public actor CalibrationWorkflow {
             }
 
             try await emit(.stageChanged(.installingProfile), session: &session, continuation: continuation)
-            // Profiles from before 0.1.9 carry a vcgt; install a copy without it.
-            let profileURL = try await engine.videoSignalFreeProfile(profileURL)
             try await activate(
                 profileURL: profileURL,
                 display: display,
@@ -740,8 +738,7 @@ public actor CalibrationWorkflow {
                 profileURL: session.installation?.installedProfileURL ?? profileURL,
                 target: target,
                 correction: session.correction,
-                mode: session.measurementMode ?? .auto,
-                calibrationURL: artifactURL(in: session, matching: ["calibration"], extensions: ["cal"])
+                mode: session.measurementMode ?? .auto
             )
             try await consume(
                 engine.verify(verificationRequest),

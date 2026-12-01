@@ -3,8 +3,11 @@ import SwiftUI
 @main
 enum LumaProfileLauncher {
     static func main() {
-        if CommandLine.arguments.contains(DisplayGuardAgent.argument) {
-            DisplayGuardAgent.runForever()
+        // A LaunchAgent left by 0.1.7–0.1.9 still starts this binary with
+        // --display-guard. Remove that agent and exit instead of opening the UI.
+        if CommandLine.arguments.contains("--display-guard") {
+            LegacyGuardRemoval.run()
+            exit(0)
         }
         MainActor.assumeIsolated {
             LumaProfileApp.main()

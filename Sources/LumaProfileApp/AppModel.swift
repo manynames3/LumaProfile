@@ -933,93 +933,44 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private var blackScreenWatchdog: Task<Void, Never>?
-
-    /// While LumaProfile is open, watches for a display whose colour curve has
-    /// been zeroed (a black screen) and resets it. A display must read black
-    /// on two checks in a row, so a brief fade by another app is ignored.
-    /// The background guard keeps working when LumaProfile is closed and
-    /// after the Mac wakes. Off by default (profiles carry no vcgt since
-    /// 0.1.9); Settings can turn it on.
-    @Published var isBackgroundGuardOn = UserDefaults.standard.object(forKey: "backgroundDisplayGuard") as? Bool ?? false
-    @Published var backgroundGuardProblem: String?
-
-    func applyBackgroundGuardSetting() {
-        UserDefaults.standard.set(isBackgroundGuardOn, forKey: "backgroundDisplayGuard")
-        if isBackgroundGuardOn {
-            do {
-                try DisplayGuardAgent.install()
-                backgroundGuardProblem = nil
-            } catch {
-                backgroundGuardProblem = "The background guard could not be started: \(error.localizedDescription)"
-            }
-        } else {
-            DisplayGuardAgent.uninstall()
-            backgroundGuardProblem = nil
+    /// One-time checks when LumaProfile opens. Nothing here keeps running,
+    /// and nothing here changes which profile a display uses, except the
+    /// one-off restore of profiles that 0.1.9 converted (see
+    /// `restoreProfilesConvertedBy019`).
+    func runLaunchChecks() {
+        if LegacyGuardRemoval.run() {
+            logs.append(LogRecord(level: "Info", message: "Removed the background black-screen guard installed by an earlier version. LumaProfile no longer runs anything in the background."))
         }
-    }
-
-    func startBlackScreenWatchdog() {
-        applyBackgroundGuardSetting()
         let profileCheck = ExistingProfileSecurity.secure()
-        DisplayGuardAgent.logProfileCheck(profileCheck)
         if !profileCheck.locked.isEmpty {
             logs.append(LogRecord(level: "Info", message: "Locked \(profileCheck.locked.count) earlier LumaProfile profile(s) so nothing else can rewrite them."))
         }
         if !profileCheck.quarantined.isEmpty {
             let names = profileCheck.quarantined.map(\.lastPathComponent).joined(separator: ", ")
-            let message = "LumaProfile found \(profileCheck.quarantined.count == 1 ? "a damaged profile" : "\(profileCheck.quarantined.count) damaged profiles") that could turn a screen black (\(names)) and moved \(profileCheck.quarantined.count == 1 ? "it" : "them") out of System Settings. Any screen that used one is now on its standard profile. Recalibrate that screen to make a new one."
+            let message = "LumaProfile found \(profileCheck.quarantined.count == 1 ? "a damaged profile" : "\(profileCheck.quarantined.count) damaged profiles") that could darken a screen (\(names)) and moved \(profileCheck.quarantined.count == 1 ? "it" : "them") out of System Settings. Recalibrate that screen to make a new one."
             logs.append(LogRecord(level: "Warning", message: message))
             alert = AppAlert(title: "Damaged colour profile removed", message: message)
         }
-        convertEarlierProfiles()
         let leftovers = DisplayCurveGuard.restoreArgyllLeftovers()
         if !leftovers.isEmpty {
             logs.append(LogRecord(level: "Warning", message: "Restored \(leftovers.count) display profile(s) that ArgyllCMS had left swapped."))
         }
-        guard blackScreenWatchdog == nil else { return }
-        blackScreenWatchdog = Task { [weak self] in
-            var seenLastTime = Set<UInt32>()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                let black = Set(DisplayCurveGuard.blackDisplays())
-                let persistent = black.intersection(seenLastTime)
-                seenLastTime = black
-                guard !persistent.isEmpty else { continue }
-                let repaired = DisplayCurveGuard.repairBlackDisplays()
-                seenLastTime = []
-                guard !repaired.isEmpty else { continue }
-                self?.reportBlackScreenRepair(count: repaired.count)
-            }
-        }
+        restoreProfilesConvertedBy019()
     }
 
-    /// Profiles made before 0.1.9 put their calibration into the display's
-    /// video signal (a vcgt tag), which macOS reloads on every wake. Rewrite
-    /// them so the calibration lives inside the profile instead; the screen
-    /// looks the same and nothing touches its signal again.
-    private func convertEarlierProfiles() {
-        guard let argyllEngine = engine as? ArgyllCalibrationEngine else { return }
-        Task { [weak self] in
-            let report = await argyllEngine.convertEarlierProfiles()
-            guard let self else { return }
-            if !report.converted.isEmpty {
-                let names = report.converted.map(\.lastPathComponent).joined(separator: ", ")
-                self.logs.append(LogRecord(level: "Info", message: "Updated \(report.converted.count) earlier profile(s) so they no longer touch the screen's video signal: \(names). Originals are kept in Application Support/LumaProfile/Profiles Before Conversion."))
-            }
-            if !report.failed.isEmpty {
-                let names = report.failed.map(\.url.lastPathComponent).joined(separator: ", ")
-                let message = "LumaProfile could not update \(report.failed.count == 1 ? "an earlier profile" : "\(report.failed.count) earlier profiles") (\(names)). Until you recalibrate, keep that screen on sRGB in System Settings → Displays."
-                self.logs.append(LogRecord(level: "Warning", message: message + " " + report.failed.map(\.reason).joined(separator: " | ")))
-                self.alert = AppAlert(title: "Recalibrate this screen", message: message)
-            }
+    /// 0.1.9 rewrote installed profiles without their calibration curve,
+    /// which made whites blotchy and yellow. Put the originals (kept by 0.1.9)
+    /// back under new names and switch any display that used a converted copy.
+    private func restoreProfilesConvertedBy019() {
+        let report = Profile019Restore.run()
+        if !report.restored.isEmpty {
+            logs.append(LogRecord(level: "Info", message: "Restored \(report.restored.count) profile(s) changed by LumaProfile 0.1.9. Displays using them were switched back to the original and checked."))
         }
-    }
-
-    private func reportBlackScreenRepair(count: Int) {
-        let message = "LumaProfile found \(count == 1 ? "a display" : "\(count) displays") with a blacked-out colour curve and reset the colour profile so the screen is usable. Check the profile in System Settings → Displays."
-        logs.append(LogRecord(level: "Warning", message: message))
-        alert = AppAlert(title: "A black screen was repaired", message: message)
+        if !report.problems.isEmpty {
+            let message = "LumaProfile could not fully undo 0.1.9's change to: \(report.problems.joined(separator: "; ")). Pick sRGB for that screen in System Settings → Displays, or recalibrate it."
+            logs.append(LogRecord(level: "Warning", message: message))
+            alert = AppAlert(title: "Check this screen's profile", message: message)
+        }
     }
 
     /// Keeps the status strip on the measured display for the whole run, so
