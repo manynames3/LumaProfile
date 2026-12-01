@@ -50,8 +50,8 @@ Developer ID signing and notarization are a future release-hardening step. Apple
 Public portfolio artifacts use a guarded wrapper around the same byte-preserving local packager:
 
 ```sh
-LUMAPROFILE_VERSION=0.1.9 \
-LUMAPROFILE_BUILD_NUMBER=10 \
+LUMAPROFILE_VERSION=0.1.10 \
+LUMAPROFILE_BUILD_NUMBER=11 \
 Scripts/package-github-release.sh
 ```
 
@@ -94,20 +94,17 @@ Once a session has activated its After profile, the result card offers a **Befor
 
 ## Black-screen safety
 
-**The rule (since 0.1.9).** A LumaProfile profile never carries a `vcgt` (video card gamma) tag. A `vcgt` is the only part of a colour profile that macOS loads into a display's video signal, and macOS reloads it every time the profile is set and every time the screen wakes. A wrong or zeroed load there is a black screen, with no app running. LumaProfile keeps the calibration instead by folding it into the profile's own tone curves with ArgyllCMS `applycal`, so ColorSync applies it while drawing and the video signal is never touched. On screen the result is the same: in CI, real ArgyllCMS 3.5.0 profiles built this way match the old profile + `vcgt` to within 0.16 ΔE at most (`Scripts/ci/profile-pipeline-smoke.sh`).
+**How a calibration is applied.** Like every Mac calibration tool, LumaProfile's profile carries a calibration curve (the ICC `vcgt` tag). macOS loads it into the display whenever the profile is chosen and when the display wakes. LumaProfile itself never writes a display's curve, runs nothing in the background, and changes a display's profile only when you click **Use New Profile**, **Go Back to Old Profile** or **Old / New**.
 
-How it is enforced:
+**The safety gate.** LumaProfile refuses to build or install a profile whose curve could darken a screen, and moves any such profile it finds out of the ColorSync folder (`~/Library/Application Support/LumaProfile/Quarantined Profiles`). A curve must start near black, rise steadily, be at least 20% bright halfway up, and end at 70% or more on every channel. Below 90%, LumaProfile suggests bringing white closer with the monitor's own controls, which keeps gradients smoother. After switching a profile on, LumaProfile reads every display's loaded curve back; if any screen went dark, it puts the previous profile back.
 
-- `colprof` builds the profile from a copy of the measurements whose embedded calibration is marked "not for VideoLUT", so it writes no `vcgt`; `applycal` then folds the calibration into the tone curves. A built profile that still has a `vcgt` is rejected.
-- The installer refuses any profile with a `vcgt`. A profile from a run made before 0.1.9 gets a `vcgt`-free copy before it is installed.
-- Every time LumaProfile starts, profiles installed by earlier versions are converted the same way (the calibration curve is read from the `vcgt`, folded in, and the `vcgt` removed). Originals are kept in `~/Library/Application Support/LumaProfile/Profiles Before Conversion`.
-- The Accuracy Check measures patches through the calibration (`dispread -K`), exactly as ColorSync now draws them, and checks them against the profile with the calibration taken back out (`applycal -u`).
+**What happened before 0.1.10.**
 
-Applications that ignore colour management draw unmanaged device values, so on those the screen looks uncalibrated, as it does with any profile-only calibration. Almost everything on macOS is colour-managed.
+- *ArgyllCMS writing display curves (fixed in 0.1.7).* On a Mac with two displays, loading a calibration into one display's curve with `dispwin` zeroed the main display (reproduced with `dispwin -d2 file.cal`), and `dispwin`'s "persistent" mode renames the display's profile and writes a temporary copy in its place. LumaProfile only ever runs `dispwin -?`, and `dispread` must use `-K`, never `-k`. Installed profiles are locked, and ArgyllCMS leftovers are put back when LumaProfile opens.
+- *The black-screen guard (removed in 0.1.10).* 0.1.5–0.1.9 watched displays while LumaProfile was open, and 0.1.7–0.1.9 could also run a background guard. It treated macOS's normal fade to black at display sleep as a blackout and switched profiles on sleeping displays. That is the only LumaProfile code that changed profiles without a click, and it is the likeliest cause of the screens that went black after waking. 0.1.10 removes it and takes the background guard off the Mac the first time it opens.
+- *0.1.9 (withdrawn).* 0.1.9 removed the calibration curve and folded the calibration into the profile instead. macOS draws relative to a profile's own white, so that cannot move the white point, and it left whites blotchy and yellow. 0.1.10 puts the original profiles back automatically (they were kept) and switches any screen that used a 0.1.9 version back to its original.
 
-**Earlier problem: ArgyllCMS rewriting profiles.** On macOS, ArgyllCMS's `dispwin` makes a calibration "persistent" by renaming the display's current profile file to `<name>.orig`, writing a "Dispwin Temp" copy with a new calibration curve in its place, then renaming it back (ArgyllCMS 3.5.0, `spectro/dispwin.c`). An interruption leaves the real profile replaced. Separately, on a Mac with two displays, loading a calibration into one display's VideoLUT zeroed the main display's curve (reproduced with `dispwin -d2 file.cal`). LumaProfile never asks ArgyllCMS to write a display's curve or profile: `dispwin` may only be run as `dispwin -?`, and `dispread` must use `-K`, never `-k`. Installed profiles are locked (the macOS "Locked" flag), and damaged profiles from earlier versions are moved to `~/Library/Application Support/LumaProfile/Quarantined Profiles`.
-
-**Optional guard.** **Settings → Safety → Black-screen guard** (off by default) runs a small background watcher that switches any screen whose colour curve goes black to a safe profile within a few seconds, and logs to `~/Library/Logs/LumaProfile/display-guard.log`. LumaProfile runs the same check while its window is open.
+**If a screen ever goes black.** First press a button on that monitor to open its own menu. If the menu shows over black, the Mac is sending a black picture: choose sRGB for that screen in System Settings → Displays, then send the output of `log show --last 20m --style compact --predicate 'process == "WindowServer" OR process == "colorsyncd"' > ~/Desktop/blackout.log`. If the monitor says "No signal" or looks asleep, the monitor or cable did not wake: unplug and replug it.
 
 ## Local data, privacy, and reports
 

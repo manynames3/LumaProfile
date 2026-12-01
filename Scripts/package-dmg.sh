@@ -16,7 +16,7 @@ argyll_source_name="Argyll_V${argyll_version}_src.zip"
 argyll_binary_archive="${argyll_archive_directory:A}/$argyll_binary_name"
 argyll_source_archive="${argyll_archive_directory:A}/$argyll_source_name"
 argyll_manifest="$project_root/ThirdParty/ArgyllCMS/SHA256SUMS"
-required_argyll_tools=(spotread dispcal targen dispread colprof profcheck dispwin applycal)
+required_argyll_tools=(spotread dispcal targen dispread colprof profcheck dispwin)
 source_entries=(
   .github
   .gitignore

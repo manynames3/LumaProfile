@@ -9,6 +9,7 @@ while IFS= read -r -d '' script; do
   /bin/zsh -n "$script"
 done < <(/usr/bin/find Scripts -type f -name '*.sh' -print0)
 
+Scripts/ci/check-display-safety.sh
 Scripts/ci/check-release-metadata.sh
 Scripts/ci/test-release-revision.sh
 /usr/bin/plutil -lint App/LumaProfileApp/Info.plist

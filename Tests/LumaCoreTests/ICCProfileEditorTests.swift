@@ -48,107 +48,54 @@ struct ICCProfileEditorTests {
     }
 
     @Test
-    func removingVideoCardCurveKeepsOtherTagsAndSharing() throws {
-        let profile = syntheticProfile()
-        let rewritten = try ICCProfileEditor.rewrite(profile, removing: ["vcgt"])
-        let tags = try ICCProfileEditor.tags(in: rewritten)
-        #expect(tags.map(\.signature) == ["desc", "rTRC", "gTRC"])
-        #expect(!ICCProfileEditor.hasTag("vcgt", in: rewritten))
-        #expect(tags[1].offset == tags[2].offset)
-        #expect(try ICCProfileEditor.tagData("desc", in: rewritten) == ICCProfileEditor.tagData("desc", in: profile))
-        #expect(try ICCProfileEditor.tagData("gTRC", in: rewritten) == ICCProfileEditor.tagData("rTRC", in: profile))
-        let bytes = [UInt8](rewritten)
-        let declared = Int(bytes[0]) << 24 | Int(bytes[1]) << 16 | Int(bytes[2]) << 8 | Int(bytes[3])
-        #expect(declared == bytes.count)
-        #expect(bytes[84..<100].allSatisfy { $0 == 0 })
-        #expect(tags.allSatisfy { $0.offset % 4 == 0 })
-    }
-
-    @Test
-    func replacingATagSwapsItsData() throws {
-        let profile = syntheticProfile()
-        let newDescription = Data(Array("desc".utf8) + [0, 0, 0, 0, 0, 0, 0, 4] + Array("New\0".utf8))
-        let rewritten = try ICCProfileEditor.rewrite(profile, replacing: ["desc": newDescription])
-        #expect(try ICCProfileEditor.tagData("desc", in: rewritten) == newDescription)
-        #expect(ICCProfileEditor.hasTag("vcgt", in: rewritten))
-    }
-
-    @Test
     func refusesBytesThatAreNotAProfile() {
         #expect(throws: ICCProfileEditor.EditError.self) { try ICCProfileEditor.tags(in: Data("not a profile".utf8)) }
         #expect(!ICCProfileEditor.hasTag("vcgt", in: Data(repeating: 0, count: 200)))
     }
 
     @Test
-    func calibrationIsMarkedNotForVideoLUT() throws {
-        let withFlag = "CAL\n\nKEYWORD \"VIDEO_LUT_CALIBRATION_POSSIBLE\"\nVIDEO_LUT_CALIBRATION_POSSIBLE \"YES\"\n\nNUMBER_OF_FIELDS 4\n"
-        let marked = try ICCProfileEditor.markingNotForVideoLUT(withFlag)
-        #expect(marked.contains("VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\""))
-        #expect(!marked.contains("\"YES\""))
-
-        let withoutFlag = "CAL\n\nKEYWORD \"COLOR_REP\"\nCOLOR_REP \"RGB\"\n\nNUMBER_OF_FIELDS 4\nBEGIN_DATA_FORMAT\n"
-        let inserted = try ICCProfileEditor.markingNotForVideoLUT(withoutFlag)
-        let lines = inserted.components(separatedBy: "\n")
-        let flag = try #require(lines.firstIndex(of: "VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\""))
-        #expect(lines[flag - 1] == "KEYWORD \"VIDEO_LUT_CALIBRATION_POSSIBLE\"")
-        let fields = try #require(lines.firstIndex(of: "NUMBER_OF_FIELDS 4"))
-        #expect(flag < fields)
-
-        #expect(throws: ICCProfileEditor.EditError.self) { try ICCProfileEditor.markingNotForVideoLUT("CAL\n") }
-        #expect(throws: ICCProfileEditor.EditError.self) { try ICCProfileEditor.markingNotForVideoLUT("CTI3\nNUMBER_OF_FIELDS 4\n") }
+    func profilesWithSaneOrNoCurvesAreSafe() {
+        #expect(VideoCurveSafety.validate(syntheticProfile(curveEnd: 63_000)) == .safe(warnings: []))
+        #expect(VideoCurveSafety.validate(syntheticProfile(curveEnd: 65_535)) == .safe(warnings: []))
+        #expect(VideoCurveSafety.validate(Data(repeating: 0, count: 300)).isSafe) // not an ICC tag table: nothing to load
     }
 
     @Test
-    func measurementFileMarksOnlyItsCalibrationTable() throws {
-        // Synthetic two-table .ti3 shape: measurement table, then embedded CAL.
-        let ti3 = """
-        CTI3
-        KEYWORD "VIDEO_LUT_CALIBRATION_POSSIBLE"
-        VIDEO_LUT_CALIBRATION_POSSIBLE "YES"
-        NUMBER_OF_FIELDS 7
-        BEGIN_DATA
-        1 0 0 0 0 0 0
-        END_DATA
-        CAL
-        KEYWORD "DEVICE_CLASS"
-        DEVICE_CLASS "DISPLAY"
-        NUMBER_OF_FIELDS 4
-        BEGIN_DATA
-        0 0 0 0
-        END_DATA
-        """
-        let marked = try ICCProfileEditor.markingNotForVideoLUT(ti3).components(separatedBy: "\n")
-        #expect(marked[2] == "VIDEO_LUT_CALIBRATION_POSSIBLE \"YES\"")
-        let calStart = try #require(marked.firstIndex(of: "CAL"))
-        let flag = try #require(marked.firstIndex(of: "VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\""))
-        #expect(flag > calStart)
-        #expect(marked[flag + 1] == "NUMBER_OF_FIELDS 4")
+    func darkCurvesAreRefused() {
+        #expect(!VideoCurveSafety.validate(syntheticProfile(curveEnd: 0)).isSafe)
+        #expect(!VideoCurveSafety.validate(syntheticProfile(curveEnd: 30_000)).isSafe) // ends at 0.46
+        let warned = VideoCurveSafety.validate(syntheticProfile(curveEnd: 52_000)) // ends at 0.79
+        guard case .safe(let warnings) = warned else { Issue.record("0.79 white should be allowed"); return }
+        #expect(warnings.count == 3)
     }
 
     @Test
-    func calibrationFileHoldsTheCurves() {
-        var curves: [[Double]] = []
-        for channel in 0..<3 {
-            let scale = 0.9 + 0.01 * Double(channel)
-            curves.append((0..<256).map { (index: Int) -> Double in Double(index) / 255 * scale })
-        }
-        let text = ICCProfileEditor.calibrationFile(curves: curves)
-        #expect(text.contains("VIDEO_LUT_CALIBRATION_POSSIBLE \"NO\""))
-        #expect(text.contains("NUMBER_OF_SETS 256"))
-        #expect(text.contains("1.0000000 0.9000000 0.9100000 0.9200000"))
+    func curveShapesThatCouldDarkenAScreenAreRefused() {
+        let ramp = (0..<256).map { Double($0) / 255 }
+        #expect(VideoCurveSafety.validate(curves: [ramp, ramp, ramp]) == .safe(warnings: []))
+        let backwards = ramp.reversed().map { $0 }
+        #expect(!VideoCurveSafety.validate(curves: [ramp, backwards, ramp]).isSafe)
+        let lifted = ramp.map { 0.2 + 0.8 * $0 }
+        #expect(!VideoCurveSafety.validate(curves: [lifted, ramp, ramp]).isSafe)
+        let sagging = ramp.map { pow($0, 4) }
+        #expect(!VideoCurveSafety.validate(curves: [ramp, ramp, sagging]).isSafe)
+        #expect(!VideoCurveSafety.validate(curves: [ramp, ramp]).isSafe)
+        #expect(!VideoCurveSafety.validate(curves: [ramp, ramp, [Double.nan, 1]]).isSafe)
     }
 
     @Test
-    func identityVideoCurveIsSimplyRemoved() async throws {
-        let identity = syntheticProfile(curveEnd: 65_535)
-        let converted = try #require(try await VideoSignalFreeProfile.converted(
-            identity,
-            workingDirectory: FileManager.default.temporaryDirectory
-        ) { _, _ in Issue.record("applycal is not needed for an identity curve") })
-        #expect(!ICCProfileEditor.hasTag("vcgt", in: converted))
-        #expect(try await VideoSignalFreeProfile.converted(
-            converted,
-            workingDirectory: FileManager.default.temporaryDirectory
-        ) { _, _ in } == nil)
+    func argyllTemporaryCopiesAreRefused() {
+        var data = syntheticProfile()
+        data.append(Data("Dispwin Temp".utf8))
+        #expect(!VideoCurveSafety.validate(data).isSafe)
+    }
+
+    @Test
+    func darknessReadBack() {
+        #expect(VideoCurveSafety.isDark(endValues: [0, 0, 0]))
+        #expect(VideoCurveSafety.isDark(endValues: [0.3, 0.3, 0.3]))
+        #expect(!VideoCurveSafety.isDark(endValues: [0.968, 0.963, 0.936]))
+        #expect(!VideoCurveSafety.isDark(endValues: [0.3, 0.9, 0.3]))
+        #expect(!VideoCurveSafety.isDark(endValues: []))
     }
 }

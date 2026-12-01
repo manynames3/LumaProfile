@@ -42,19 +42,6 @@ struct SettingsView: View {
                 Text("ArgyllCMS 3.5.0 is bundled with LumaProfile and selected automatically. Directory selection is an advanced override for development or diagnostics; choose its bin folder, not an individual executable. No administrator access is used.")
             }
 
-            Section {
-                Toggle("Black-screen guard", isOn: $model.isBackgroundGuardOn)
-                    .onChange(of: model.isBackgroundGuardOn) { model.applyBackgroundGuardSetting() }
-                if let problem = model.backgroundGuardProblem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(Luma.caution)
-                }
-            } header: {
-                Text("Safety")
-            } footer: {
-                Text("Off by default. LumaProfile profiles never change your screen's video signal, so they can't black out a screen. Turn this on only if you want an extra watcher: it runs in the background, even when LumaProfile is closed, and switches any screen whose colour goes black to a safe profile within a few seconds. macOS lists it under Login Items as LumaProfile.")
-            }
-
             Section("Measurement") {
                 Picker("Display technology mode", selection: $model.measurementMode) {
                     ForEach(MeasurementMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
