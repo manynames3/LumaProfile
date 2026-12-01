@@ -6,12 +6,16 @@ public typealias InteractiveProcessSessionFactory = @Sendable () -> any Interact
 /// Reloads every display's calibration tables from the ColorSync profile
 /// macOS already associates with it. No association is changed.
 public typealias SystemCalibrationReloader = @Sendable () -> Void
+/// Makes macOS load rewritten profiles on the displays that use them; with
+/// `true`, only on displays that still have a video curve loaded.
+public typealias DisplayProfileReloader = @Sendable (_ profiles: [URL], _ onlyWhereVideoCurveIsLoaded: Bool) -> Void
 
 public final actor ArgyllCalibrationEngine: CalibrationEngine {
     private let locator: any ArgyllInstallationLocating
     private let processExecutor: any ProcessExecuting
     private let interactiveSessionFactory: InteractiveProcessSessionFactory
     private let systemCalibrationReloader: SystemCalibrationReloader
+    private let displayProfileReloader: DisplayProfileReloader
 
     private var cachedVersion: ArgyllVersion?
     private var activeWorkflowID: UUID?
@@ -27,6 +31,7 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         self.processExecutor = processExecutor
         self.interactiveSessionFactory = { FoundationInteractiveProcessSession() }
         self.systemCalibrationReloader = { CGDisplayRestoreColorSyncSettings() }
+        self.displayProfileReloader = { MacProfileInstaller.reloadDisplays(using: $0, onlyWhereVideoCurveIsLoaded: $1) }
     }
 
     public init(
@@ -35,12 +40,14 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         interactiveSessionFactory: @escaping InteractiveProcessSessionFactory = {
             FoundationInteractiveProcessSession()
         },
-        systemCalibrationReloader: @escaping SystemCalibrationReloader = {}
+        systemCalibrationReloader: @escaping SystemCalibrationReloader = {},
+        displayProfileReloader: @escaping DisplayProfileReloader = { _, _ in }
     ) {
         self.locator = locator
         self.processExecutor = processExecutor
         self.interactiveSessionFactory = interactiveSessionFactory
         self.systemCalibrationReloader = systemCalibrationReloader
+        self.displayProfileReloader = displayProfileReloader
     }
 
     public func probe() async -> EngineProbe {
@@ -370,7 +377,15 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
                 )
             }
         }
-        if !report.converted.isEmpty { systemCalibrationReloader() }
+        if !report.converted.isEmpty {
+            displayProfileReloader(report.converted, false)
+            systemCalibrationReloader()
+        }
+        // A profile converted earlier may still be in use with its old vcgt
+        // loaded (macOS keeps it until the profile is set again).
+        let installed = ((try? fileManager.contentsOfDirectory(at: profileDirectory, includingPropertiesForKeys: nil)) ?? [])
+            .filter { ["icc", "icm"].contains($0.pathExtension.lowercased()) && VideoSignalFreeProfile.isFree($0) }
+        if !installed.isEmpty { displayProfileReloader(installed, true) }
         return report
     }
 

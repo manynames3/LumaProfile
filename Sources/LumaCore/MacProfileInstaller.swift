@@ -391,17 +391,37 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
         for display: PhysicalDisplay,
         failure: ProfileInstallerError
     ) throws {
-        guard let displayUUID = CGDisplayCreateUUIDFromDisplayID(display.cgDisplayID)?.takeRetainedValue() else {
+        guard CGDisplayCreateUUIDFromDisplayID(display.cgDisplayID) != nil else {
             throw ProfileInstallerError.displayDisconnected
         }
+        guard Self.assign(url, to: display.cgDisplayID) else { throw failure }
+    }
 
+    static func hasIdentityCurve(_ displayID: CGDirectDisplayID) -> Bool {
+        var red = [CGGammaValue](repeating: 0, count: 1024), green = red, blue = red
+        var count: UInt32 = 0
+        guard CGGetDisplayTransferByTable(displayID, 1024, &red, &green, &blue, &count) == .success,
+              count > 1 else { return true }
+        let last = Float(count - 1)
+        for index in 0..<Int(count) {
+            let expected = Float(index) / last
+            if abs(red[index] - expected) > 0.002 || abs(green[index] - expected) > 0.002 || abs(blue[index] - expected) > 0.002 {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Sets (or, with nil, clears) the user's custom profile for a display.
+    static func assign(_ url: URL?, to displayID: CGDirectDisplayID) -> Bool {
         guard
+            let displayUUID = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue(),
             let defaultProfileKey = kColorSyncDeviceDefaultProfileID?.takeUnretainedValue(),
             let userScopeKey = kColorSyncProfileUserScope?.takeUnretainedValue(),
             let hostScopeKey = kColorSyncProfileHostScope?.takeUnretainedValue(),
             let displayClass = kColorSyncDisplayDeviceClass?.takeUnretainedValue()
         else {
-            throw failure
+            return false
         }
         let profileValue: Any = url.map { $0 as CFURL } ?? kCFNull!
         let values: NSDictionary = [
@@ -409,13 +429,38 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
             userScopeKey as String: kCFPreferencesCurrentUser,
             hostScopeKey as String: kCFPreferencesCurrentHost,
         ]
-        guard ColorSyncDeviceSetCustomProfiles(
-            displayClass,
-            displayUUID,
-            values
-        ) else {
-            throw failure
+        return ColorSyncDeviceSetCustomProfiles(displayClass, displayUUID, values)
+    }
+
+    /// macOS keeps a display's profile in memory, so rewriting the file it
+    /// uses is not enough: the old vcgt stays loaded until the profile is set
+    /// again. For every active display using one of `profiles`, set the
+    /// system default for a moment and then that profile again, so macOS
+    /// reads the rewritten file. With `onlyWhereVideoCurveIsLoaded`, displays
+    /// whose curve is already the identity are left alone. Returns the
+    /// displays that were reloaded.
+    @discardableResult
+    public static func reloadDisplays(
+        using profiles: [URL],
+        onlyWhereVideoCurveIsLoaded: Bool = false
+    ) -> [CGDirectDisplayID] {
+        let paths = Set(profiles.map { $0.resolvingSymlinksInPath().standardizedFileURL.path })
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return [] }
+        var reloaded: [CGDirectDisplayID] = []
+        for id in ids.prefix(Int(count)) {
+            guard let profile = ColorSyncProfileCreateWithDisplayID(id)?.takeRetainedValue(),
+                  let url = ColorSyncProfileGetURL(profile, nil)?.takeUnretainedValue() as URL?,
+                  paths.contains(url.resolvingSymlinksInPath().standardizedFileURL.path)
+            else { continue }
+            if onlyWhereVideoCurveIsLoaded && hasIdentityCurve(id) { continue }
+            _ = assign(nil, to: id)
+            CGDisplayRestoreColorSyncSettings()
+            if assign(url, to: id) { reloaded.append(id) }
         }
+        CGDisplayRestoreColorSyncSettings()
+        return reloaded
     }
 
     private func verifyAssociation(
