@@ -453,7 +453,6 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
         }
         guard Self.assign(url, to: display.cgDisplayID) else { throw failure }
     }
-    }
 
     private func verifyAssociation(
         _ expectedURL: URL?,
