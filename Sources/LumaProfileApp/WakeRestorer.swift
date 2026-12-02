@@ -41,8 +41,9 @@ private final class Restorer {
         }
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.sessionDidBecomeActiveNotification] {
-            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                MainActor.assumeIsolated { self?.arm(note.name.rawValue) }
+            let reason = name.rawValue
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.arm(reason) }
             }
         }
         DistributedNotificationCenter.default().addObserver(
