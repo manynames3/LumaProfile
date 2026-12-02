@@ -4,9 +4,16 @@ Every LumaProfile version, what changed, and what we learned while fixing it. Ne
 
 Tested hardware throughout: Mac mini (Apple Silicon), Dell S3221QS (main), ASUS VP229 (rotated), MacBook Pro built-in screen, X-Rite i1 Display Pro.
 
-## 0.1.10 (2026-12-01) — current
+## 0.1.11 (2026-12-01) — current
 
-**Fixed: screens staying black after waking.** The likeliest cause was LumaProfile's own "black-screen guard" (added in 0.1.5, background version in 0.1.7). When a screen went to sleep, macOS's normal fade to black looked like a blackout to it, so it switched profiles on the sleeping screen.
+**Fixed: a screen staying black after the Mac wakes, with LumaProfile closed.** Recorded on Dec 1 with the 1-second logger: at wake macOS unplugged and re-added both monitors (and briefly created a phantom display); the ASUS was re-added last, the wake fade-in never restored its curve, and it stayed all zeros for 55 minutes. The monitor's own menu showed over the black picture, so the signal was live. `CGDisplayRestoreColorSyncSettings()` did nothing; choosing sRGB and then the LumaProfile profile again fixed it.
+
+- New wake restorer (Settings → Safety, on by default): a small LaunchAgent that sleeps until macOS reports a wake, unlock or display change, reads each screen's curve at 10/12/14 s (and 60/62/64 s), and only if a screen on a LumaProfile profile is entirely black on all three does it choose that same profile again. Never switches profiles, never acts during sleep fades, at most 3 tries per screen per wake and 6 per hour, logs to `~/Library/Logs/LumaProfile/wake-restorer.log`.
+- CI safety check now also keeps background-agent code inside `WakeRestorerAgent.swift`.
+
+## 0.1.10 (2026-12-01)
+
+**Removed the guard.** At the time we thought the likeliest cause of black screens after waking was LumaProfile's own "black-screen guard" (added in 0.1.5, background version in 0.1.7). When a screen went to sleep, macOS's normal fade to black looked like a blackout to it, so it switched profiles on the sleeping screen.
 
 - Removed the guard completely. LumaProfile runs nothing in the background and removes the old background guard the first time it opens.
 - LumaProfile only changes a screen's profile when you click Use New Profile, Go Back to Old Profile, or Old / New. A CI check (`Scripts/ci/check-display-safety.sh`) fails the build if any other code changes a profile, writes a screen's curve directly, or installs a background agent.
@@ -74,5 +81,6 @@ Tried to make it impossible for a profile to touch the video signal by removing 
 | Nov 30 | Black after waking (twice), fixed by unplugging | Logger had stopped; cause unproven. Tried removing the curve (0.1.9) |
 | Dec 1 | 0.1.9 whites yellow and blotchy | Profile-only calibration can't move white on macOS. Independent review found the guard switching profiles during sleep fades; the log showed that pattern at 3:20 AM Nov 29 |
 | Dec 1 | 0.1.10: guard removed, standard curves, safety gate | 25 sleep/wake cycles: no curve change on either screen |
+| Dec 1 (night) | ASUS black after waking from deep sleep, LumaProfile closed | macOS re-added the monitors at wake and skipped restoring the ASUS's curve. Re-choosing the profile fixed it. 0.1.11 adds a wake restorer that does that automatically |
 
 If a screen ever stays black: press the monitor's own menu button first. If the menu shows over black, the Mac is sending black (choose sRGB in System Settings → Displays and report it). If it says "No signal", the monitor or cable didn't wake (unplug and replug).

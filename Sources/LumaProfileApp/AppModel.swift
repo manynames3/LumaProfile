@@ -937,9 +937,31 @@ final class AppModel: ObservableObject {
     /// and nothing here changes which profile a display uses, except the
     /// one-off restore of profiles that 0.1.9 converted (see
     /// `restoreProfilesConvertedBy019`).
+    /// Fix screens macOS leaves black after waking (see `WakeRestorer`).
+    /// On by default; Settings can turn it off.
+    @Published var isWakeRestorerOn = UserDefaults.standard.object(forKey: "wakeRestorer") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(isWakeRestorerOn, forKey: "wakeRestorer")
+            applyWakeRestorerSetting()
+        }
+    }
+
+    func applyWakeRestorerSetting() {
+        guard isWakeRestorerOn else {
+            WakeRestorerAgent.uninstall()
+            return
+        }
+        do {
+            try WakeRestorerAgent.install()
+        } catch {
+            logs.append(LogRecord(level: "Warning", message: "The wake restorer could not be started: \(error.localizedDescription)"))
+        }
+    }
+
     func runLaunchChecks() {
+        applyWakeRestorerSetting()
         if LegacyGuardRemoval.run() {
-            logs.append(LogRecord(level: "Info", message: "Removed the background black-screen guard installed by an earlier version. LumaProfile no longer runs anything in the background."))
+            logs.append(LogRecord(level: "Info", message: "Removed the black-screen guard installed by an earlier version."))
         }
         let profileCheck = ExistingProfileSecurity.secure()
         if !profileCheck.locked.isEmpty {

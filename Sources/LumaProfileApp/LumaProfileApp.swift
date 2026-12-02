@@ -9,6 +9,9 @@ enum LumaProfileLauncher {
             LegacyGuardRemoval.run()
             exit(0)
         }
+        if CommandLine.arguments.contains(WakeRestorer.argument) {
+            MainActor.assumeIsolated { WakeRestorer.runForever() }
+        }
         MainActor.assumeIsolated {
             LumaProfileApp.main()
         }
