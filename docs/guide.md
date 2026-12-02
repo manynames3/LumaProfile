@@ -50,8 +50,8 @@ Developer ID signing and notarization are a future release-hardening step. Apple
 Public portfolio artifacts use a guarded wrapper around the same byte-preserving local packager:
 
 ```sh
-LUMAPROFILE_VERSION=0.1.10 \
-LUMAPROFILE_BUILD_NUMBER=11 \
+LUMAPROFILE_VERSION=0.1.11 \
+LUMAPROFILE_BUILD_NUMBER=12 \
 Scripts/package-github-release.sh
 ```
 
@@ -94,9 +94,11 @@ Once a session has activated its After profile, the result card offers a **Befor
 
 ## Black-screen safety
 
-**How a calibration is applied.** Like every Mac calibration tool, LumaProfile's profile carries a calibration curve (the ICC `vcgt` tag). macOS loads it into the display whenever the profile is chosen and when the display wakes. LumaProfile itself never writes a display's curve, runs nothing in the background, and changes a display's profile only when you click **Use New Profile**, **Go Back to Old Profile** or **Old / New**.
+**How a calibration is applied.** Like every Mac calibration tool, LumaProfile's profile carries a calibration curve (the ICC `vcgt` tag). macOS loads it into the display whenever the profile is chosen and when the display wakes. LumaProfile itself never writes a display's curve. It changes a display's profile when you click **Use New Profile**, **Go Back to Old Profile** or **Old / New**, and the wake restorer (below) re-chooses the same profile on a screen macOS left black.
 
 **The safety gate.** LumaProfile refuses to build or install a profile whose curve could darken a screen, and moves any such profile it finds out of the ColorSync folder (`~/Library/Application Support/LumaProfile/Quarantined Profiles`). A curve must start near black, rise steadily, be at least 20% bright halfway up, and end at 70% or more on every channel. Below 90%, LumaProfile suggests bringing white closer with the monitor's own controls, which keeps gradients smoother. After switching a profile on, LumaProfile reads every display's loaded curve back; if any screen went dark, it puts the previous profile back.
+
+**The wake restorer (since 0.1.11).** On a Mac mini with two external monitors, macOS unplugs and re-adds both monitors when the Mac wakes from deep sleep. If a monitor is re-added while macOS is still reconfiguring, the wake fade-in can skip it, and its calibration curve stays all zeros: the screen is black while the monitor's own menu still shows. LumaProfile was not running when this was recorded, `CGDisplayRestoreColorSyncSettings()` did not fix it, and choosing another profile and then the same one again did. **Settings → Safety → Fix screens that stay black after waking** (on by default) installs a small LaunchAgent that does nothing until macOS reports a wake, unlock or display change. It then waits for things to settle, reads each screen's curve at 10, 12 and 14 seconds (and again at 60–64 seconds), and only if a screen on a LumaProfile profile is entirely black on all three readings does it choose that same profile again (first directly, then via sRGB and back). Sleep notifications cancel any pending check, so it never acts during macOS's own fades. It is limited to 3 attempts per screen per wake and 6 per hour, never switches a screen to a different profile, and logs to `~/Library/Logs/LumaProfile/wake-restorer.log`.
 
 **What happened before 0.1.10.**
 
