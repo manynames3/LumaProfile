@@ -42,6 +42,14 @@ struct SettingsView: View {
                 Text("ArgyllCMS 3.5.0 is bundled with LumaProfile and selected automatically. Directory selection is an advanced override for development or diagnostics; choose its bin folder, not an individual executable. No administrator access is used.")
             }
 
+            Section {
+                Toggle("Fix screens that stay black after waking", isOn: $model.isWakeRestorerOn)
+            } header: {
+                Text("Safety")
+            } footer: {
+                Text("macOS sometimes leaves an external screen black after the Mac wakes, until its colour profile is chosen again. This small helper waits for the Mac to wake, and if a screen using a LumaProfile profile is still black 10 seconds later, it chooses that same profile again. It does nothing until the Mac wakes and never switches to a different profile. It appears in Login Items as LumaProfile. Log: ~/Library/Logs/LumaProfile/wake-restorer.log.")
+            }
+
             Section("Measurement") {
                 Picker("Display technology mode", selection: $model.measurementMode) {
                     ForEach(MeasurementMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }

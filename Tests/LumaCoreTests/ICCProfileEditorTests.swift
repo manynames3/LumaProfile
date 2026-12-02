@@ -99,3 +99,20 @@ struct ICCProfileEditorTests {
         #expect(!VideoCurveSafety.isDark(endValues: []))
     }
 }
+
+@Suite
+struct WakeRepairTests {
+    @Test
+    func onlyAnEntirelyBlackCurveCountsAsStuck() {
+        let zero = [Float](repeating: 0, count: 256)
+        #expect(WakeRepair.isStuck(red: zero, green: zero, blue: zero))
+        let ramp = (0..<256).map { Float($0) / 255 }
+        #expect(!WakeRepair.isStuck(red: ramp, green: ramp, blue: ramp))
+        // Mid-fade (macOS dimming a screen) is not stuck.
+        let fading = ramp.map { $0 * 0.3 }
+        #expect(!WakeRepair.isStuck(red: fading, green: fading, blue: fading))
+        #expect(!WakeRepair.isStuck(red: zero, green: zero, blue: ramp))
+        #expect(!WakeRepair.isStuck(red: [], green: [], blue: []))
+        #expect(!WakeRepair.isStuck(red: zero, green: zero, blue: Array(zero.prefix(10))))
+    }
+}

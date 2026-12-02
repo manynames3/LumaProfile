@@ -14,9 +14,9 @@ if /usr/bin/grep -rqE "CGSetDisplayTransfer|CGDisplayFade" Sources; then
   fail "a direct gamma-table write (CGSetDisplayTransfer*/CGDisplayFade) is in Sources"
 fi
 
-# No background process: no LaunchAgent installation, no display-guard mode.
-if /usr/bin/grep -rqE "launchctl\"?, *\[\"bootstrap|SMAppService|LaunchAgents/.*plist.*write" Sources; then
-  fail "something installs a background agent"
-fi
+# The wake restorer is the only background agent; nothing else may install one.
+agents=$(/usr/bin/grep -rlE "LaunchAgents|\"bootstrap\"|SMAppService" Sources \
+  | /usr/bin/grep -vE "^Sources/LumaProfileApp/(WakeRestorerAgent|LegacyGuardRemoval)\.swift$" || true)
+[[ -z "$agents" ]] || fail "background agent code outside WakeRestorerAgent.swift: $agents"
 
 exit $failures
