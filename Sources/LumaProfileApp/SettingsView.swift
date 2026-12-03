@@ -47,7 +47,7 @@ struct SettingsView: View {
             } header: {
                 Text("Safety")
             } footer: {
-                Text("macOS sometimes leaves an external screen black after the Mac wakes, until its colour profile is chosen again. This small helper waits for the Mac to wake, and if a screen using a LumaProfile profile is still black 10 seconds later, it chooses that same profile again. It does nothing until the Mac wakes and never switches to a different profile. It appears in Login Items as LumaProfile. Log: ~/Library/Logs/LumaProfile/wake-restorer.log.")
+                Text("macOS sometimes leaves an external screen black after the Mac wakes, until its colour profile is chosen again. This small helper checks every 2 seconds, and if a screen using a LumaProfile profile has been fully black for about 5 seconds, it chooses that same profile again. It never switches to a different profile. It appears in Login Items as LumaProfile. Log: ~/Library/Logs/LumaProfile/wake-restorer.log.")
             }
 
             Section("Measurement") {
