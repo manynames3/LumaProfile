@@ -4,7 +4,14 @@ Every LumaProfile version, what changed, and what we learned while fixing it. Ne
 
 Tested hardware throughout: Mac mini (Apple Silicon), Dell S3221QS (main), ASUS VP229 (rotated), MacBook Pro built-in screen, X-Rite i1 Display Pro.
 
-## 0.1.11 (2026-12-01) — current
+## 0.1.12 (2026-12-03) — current
+
+**Fixed: the 0.1.11 helper missed a blackout.** On Dec 3 both screens woke black at 14:31, after a display-only wake. The helper was running but did nothing until 14:45, when a later display change triggered it. It then repaired both screens on its first try, by choosing each one's profile again. Because 0.1.11 only logged repairs, there is no record of what it saw at 14:31.
+
+- The helper no longer waits for wake messages. It reads each awake screen's curve every 2 s and repairs a screen on a LumaProfile profile once it has read entirely black for 3 checks in a row (4–6 s). Limits: 3 attempts per blackout, 12 per hour.
+- It now logs every screen that goes black and every screen that comes back, not only its repairs.
+
+## 0.1.11 (2026-12-01)
 
 **Fixed: a screen staying black after the Mac wakes, with LumaProfile closed.** Recorded on Dec 1 with the 1-second logger: at wake macOS unplugged and re-added both monitors (and briefly created a phantom display); the ASUS was re-added last, the wake fade-in never restored its curve, and it stayed all zeros for 55 minutes. The monitor's own menu showed over the black picture, so the signal was live. `CGDisplayRestoreColorSyncSettings()` did nothing; choosing sRGB and then the LumaProfile profile again fixed it.
 

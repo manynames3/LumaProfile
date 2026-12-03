@@ -10,7 +10,7 @@ enum WakeRestorerAgent {
             .appending(path: "Library/LaunchAgents/\(label).plist")
     }
 
-    /// Installs it (or refreshes the app path after an update). Does nothing
+    /// Installs it, or restarts it on the new build after an update. Does nothing
     /// when run from a build folder or a mounted disk image.
     static func install() throws {
         guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath(),
@@ -26,6 +26,9 @@ enum WakeRestorerAgent {
             "ProcessType": "Background",
             "LowPriorityIO": true,
             "ThrottleInterval": 30,
+            // The build number makes the plist differ after every update, so the
+            // running helper is restarted on the new code instead of kept alive.
+            "EnvironmentVariables": ["LUMAPROFILE_BUILD": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"],
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         if (try? Data(contentsOf: plistURL)) == data, isLoaded { return }
