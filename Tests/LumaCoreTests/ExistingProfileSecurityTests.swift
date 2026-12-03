@@ -26,7 +26,7 @@ struct ExistingProfileSecurityTests {
     }
 
     @Test
-    func locksHealthyProfilesAndQuarantinesDamagedOnes() throws {
+    func unlocksHealthyProfilesAndQuarantinesDamagedOnes() throws {
         let root = try TestSupport.makeTemporaryDirectory()
         defer {
             if let names = try? FileManager.default.subpathsOfDirectory(atPath: root.path) {
@@ -39,21 +39,51 @@ struct ExistingProfileSecurityTests {
         let profiles = root.appending(path: "Profiles", directoryHint: .isDirectory)
         let quarantine = root.appending(path: "Quarantine", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: profiles, withIntermediateDirectories: true)
-        try syntheticProfile(curveEnd: 61_000).write(to: profiles.appending(path: "Good.icc"))
-        try syntheticProfile(curveEnd: 0).write(to: profiles.appending(path: "Black.icc"))
-        try syntheticProfile(curveEnd: 61_000, description: "Dispwin Temp").write(to: profiles.appending(path: "Swapped.icc"))
+        let good = profiles.appending(path: "Good-0A1B2C3D.icc")
+        try syntheticProfile(curveEnd: 61_000).write(to: good)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: good.path)
+        try syntheticProfile(curveEnd: 61_000).write(to: profiles.appending(path: "Other Vendor.icc"))
+        try syntheticProfile(curveEnd: 0).write(to: profiles.appending(path: "Black-11111111.icc"))
+        try syntheticProfile(curveEnd: 0).write(to: profiles.appending(path: "Foreign Black.icc"))
+        try syntheticProfile(curveEnd: 61_000, description: "Dispwin Temp").write(to: profiles.appending(path: "Swapped-22222222.icc"))
         try Data("notes".utf8).write(to: profiles.appending(path: "readme.txt"))
 
         let report = ExistingProfileSecurity.secure(profileDirectory: profiles, quarantineDirectory: quarantine)
 
-        #expect(report.locked.map(\.lastPathComponent) == ["Good.icc"])
-        #expect(Set(report.quarantined.map(\.lastPathComponent)) == ["Black.icc", "Swapped.icc"])
-        let goodAttributes = try FileManager.default.attributesOfItem(atPath: profiles.appending(path: "Good.icc").path)
-        #expect(goodAttributes[.immutable] as? Bool == true)
-        #expect(!FileManager.default.fileExists(atPath: profiles.appending(path: "Black.icc").path))
+        #expect(report.unlocked.map(\.lastPathComponent) == ["Good-0A1B2C3D.icc"])
+        #expect(Set(report.quarantined.map(\.lastPathComponent)) == ["Black-11111111.icc", "Swapped-22222222.icc"])
+        let goodAttributes = try FileManager.default.attributesOfItem(atPath: good.path)
+        #expect(goodAttributes[.immutable] as? Bool == false)
+        #expect(!FileManager.default.fileExists(atPath: profiles.appending(path: "Black-11111111.icc").path))
+        // Profiles LumaProfile did not make are never touched.
+        #expect(FileManager.default.fileExists(atPath: profiles.appending(path: "Foreign Black.icc").path))
+        #expect(FileManager.default.fileExists(atPath: profiles.appending(path: "Other Vendor.icc").path))
         #expect(FileManager.default.fileExists(atPath: profiles.appending(path: "readme.txt").path))
 
         let again = ExistingProfileSecurity.secure(profileDirectory: profiles, quarantineDirectory: quarantine)
-        #expect(again.locked.isEmpty && again.quarantined.isEmpty && again.alreadyLocked == 1)
+        #expect(again.unlocked.isEmpty && again.quarantined.isEmpty)
+    }
+
+    @Test
+    func movesLegacyProfilesToTheNormalFolderUnlocked() throws {
+        let root = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeTemporaryDirectory(root) }
+        let home = root.appending(path: "Profiles", directoryHint: .isDirectory)
+        let legacy = home.appending(path: "LumaProfile", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        let restored = legacy.appending(path: "DELL-7BCBD64A-r7E89F5A3.icc")
+        try syntheticProfile(curveEnd: 61_000).write(to: restored)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: restored.path)
+        try syntheticProfile(curveEnd: 61_000).write(to: legacy.appending(path: "VP229-0E80F1A3.icc"))
+        try syntheticProfile(curveEnd: 61_000).write(to: home.appending(path: "VP229-0E80F1A3.icc"))
+
+        let report = ProfileHomeMigration.run(from: legacy, to: home, switchDisplays: false)
+
+        #expect(report.problems.isEmpty)
+        #expect(Set(report.moved.map(\.lastPathComponent)) == ["DELL-7BCBD64A.icc", "VP229-0E80F1A3-2.icc"])
+        #expect(!FileManager.default.fileExists(atPath: legacy.path))
+        let attributes = try FileManager.default.attributesOfItem(atPath: home.appending(path: "DELL-7BCBD64A.icc").path)
+        #expect(attributes[.immutable] as? Bool == false)
+        #expect(MacProfileInstaller.isOwnedInstalledCandidate(home.appending(path: "DELL-7BCBD64A.icc"), in: home))
     }
 }

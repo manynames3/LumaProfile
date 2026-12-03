@@ -1,19 +1,18 @@
 import Foundation
 
-/// Checks the profiles LumaProfile has already installed, so profiles made
-/// before profile locking existed are protected too.
+/// Checks the profiles LumaProfile has already installed.
 ///
-/// A healthy profile is locked (the macOS "Locked" flag), so ArgyllCMS's
-/// `dispwin` can no longer rename it and write a temporary copy in its place.
-/// A damaged one (an ArgyllCMS "Dispwin Temp" copy, or a calibration curve
+/// Since 0.1.13 profiles are installed exactly like System Settings and other
+/// calibration apps install them: an ordinary, unlocked file in
+/// ~/Library/ColorSync/Profiles. 0.1.8–0.1.12 set the macOS "Locked" flag on
+/// them; this clears it. A damaged one (an ArgyllCMS "Dispwin Temp" copy, or a calibration curve
 /// that is all but zero and would show as a black screen) is moved out of the
 /// ColorSync folder into LumaProfile's quarantine folder, so macOS stops
-/// offering or loading it. Only LumaProfile's own profile folder is touched.
+/// offering or loading it. Only profiles LumaProfile made (its file-name pattern) are touched.
 public enum ExistingProfileSecurity {
     public struct Report: Equatable, Sendable {
-        public var locked: [URL] = []
+        public var unlocked: [URL] = []
         public var quarantined: [URL] = []
-        public var alreadyLocked = 0
     }
 
     public enum Condition: Equatable, Sendable {
@@ -24,9 +23,15 @@ public enum ExistingProfileSecurity {
         case unsafeCurve
     }
 
+    /// Where profiles are installed (0.1.13 and later): the normal user folder.
     public static var profileDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/ColorSync/Profiles/LumaProfile", directoryHint: .isDirectory)
+            .appending(path: "Library/ColorSync/Profiles", directoryHint: .isDirectory)
+    }
+
+    /// Where 0.1.12 and earlier installed them. `ProfileHomeMigration` empties it.
+    public static var legacyProfileDirectory: URL {
+        profileDirectory.appending(path: "LumaProfile", directoryHint: .isDirectory)
     }
 
     public static var quarantineDirectory: URL {
@@ -37,7 +42,8 @@ public enum ExistingProfileSecurity {
     @discardableResult
     public static func secure(
         profileDirectory: URL = profileDirectory,
-        quarantineDirectory: URL = quarantineDirectory
+        quarantineDirectory: URL = quarantineDirectory,
+        onlyOwned: Bool = true
     ) -> Report {
         let fileManager = FileManager.default
         var report = Report()
@@ -45,14 +51,13 @@ public enum ExistingProfileSecurity {
         for name in names.sorted() {
             let url = profileDirectory.appending(path: name)
             guard ["icc", "icm"].contains(url.pathExtension.lowercased()),
+                  !onlyOwned || MacProfileInstaller.isOwnedInstalledCandidate(url, in: profileDirectory),
                   let data = try? Data(contentsOf: url) else { continue }
             let locked = (try? fileManager.attributesOfItem(atPath: url.path)[.immutable] as? Bool) ?? false
             switch condition(of: data) {
             case .healthy:
-                if locked {
-                    report.alreadyLocked += 1
-                } else if (try? fileManager.setAttributes([.immutable: true], ofItemAtPath: url.path)) != nil {
-                    report.locked.append(url)
+                if locked, (try? fileManager.setAttributes([.immutable: false], ofItemAtPath: url.path)) != nil {
+                    report.unlocked.append(url)
                 }
             case .argyllTemporaryCopy, .blackCurve, .unsafeCurve:
                 try? fileManager.setAttributes([.immutable: false], ofItemAtPath: url.path)

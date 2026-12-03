@@ -59,7 +59,7 @@
 ## Local data and privacy
 
 - Calibration measurements, artifacts, session JSON/event logs, raw Argyll diagnostics, and app-managed correction copies stay under the current user's local account; the application contains no calibration-data upload path or account requirement.
-- Sessions and corrections default to `~/Library/Application Support/LumaProfile`. A candidate is copied to `~/Library/ColorSync/Profiles/LumaProfile` only during explicit activation.
+- Sessions and corrections default to `~/Library/Application Support/LumaProfile`. A candidate is copied to `~/Library/ColorSync/Profiles` (unlocked, like System Settings and i1Profiler; 0.1.13 moved and unlocked profiles that ≤0.1.12 kept locked in a `LumaProfile` subfolder) only during explicit activation. The wake restorer is opt-in since 0.1.13.
 - Settings exposes **Reveal Local Data**. Recovery-relevant interrupted or installed sessions are protected from in-app deletion until their state is resolved.
 - Clipboard diagnostics deliberately omit raw measurements and abbreviate the user's home path. History's explicit **Export Report…** save writes a privacy-reduced plain-text summary with setup/After results, durable activation/restoration outcome, rating criteria/reasons, and artifact filenames; it excludes raw logs/Argyll output, meter serials, hashes, and absolute home paths. Raw session folders remain the technical source of truth.
 

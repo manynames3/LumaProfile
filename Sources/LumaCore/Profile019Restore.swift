@@ -36,7 +36,7 @@ public enum Profile019Restore {
     @discardableResult
     public static func run(
         backupDirectory: URL = backupDirectory,
-        profileDirectory: URL = ExistingProfileSecurity.profileDirectory,
+        profileDirectory: URL = ExistingProfileSecurity.legacyProfileDirectory,
         retiredDirectory: URL = retiredDirectory,
         switchDisplays: Bool = true
     ) -> Report {
@@ -59,7 +59,6 @@ public enum Profile019Restore {
             do {
                 try fileManager.createDirectory(at: profileDirectory, withIntermediateDirectories: true)
                 try data.write(to: restored, options: .withoutOverwriting)
-                try? fileManager.setAttributes([.immutable: true], ofItemAtPath: restored.path)
             } catch {
                 report.problems.append("\(name): could not be installed again (\(error.localizedDescription))")
                 continue
@@ -94,7 +93,7 @@ public enum Profile019Restore {
         return report
     }
 
-    private static func displays(using profile: URL) -> [CGDirectDisplayID] {
+    static func displays(using profile: URL) -> [CGDirectDisplayID] {
         let target = profile.resolvingSymlinksInPath().standardizedFileURL.path
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         var count: UInt32 = 0
@@ -107,7 +106,7 @@ public enum Profile019Restore {
         }
     }
 
-    private static func waitUntilNotDark(_ display: CGDirectDisplayID, ignoring before: Set<CGDirectDisplayID>) -> Bool {
+    static func waitUntilNotDark(_ display: CGDirectDisplayID, ignoring before: Set<CGDirectDisplayID>) -> Bool {
         for attempt in 0..<10 {
             if attempt > 0 { usleep(200_000) }
             if !MacProfileInstaller.darkDisplayIDs().subtracting(before).contains(display) { return true }
@@ -115,7 +114,7 @@ public enum Profile019Restore {
         return false
     }
 
-    private static func uniqueURL(_ url: URL) -> URL {
+    static func uniqueURL(_ url: URL) -> URL {
         var candidate = url
         var suffix = 2
         while FileManager.default.fileExists(atPath: candidate.path) {

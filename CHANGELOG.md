@@ -4,7 +4,17 @@ Every LumaProfile version, what changed, and what we learned while fixing it. Ne
 
 Tested hardware throughout: Mac mini (Apple Silicon), Dell S3221QS (main), ASUS VP229 (rotated), MacBook Pro built-in screen, X-Rite i1 Display Pro.
 
-## 0.1.12 (2026-12-03) — current
+## 0.1.13 (2026-12-03) — current
+
+**Profiles are installed the way System Settings and i1Profiler install them.** Calibration apps with the same kind of calibration curve don't leave screens black after waking, so we compared what LumaProfile does differently. Two things stood out, and both are now gone:
+
+- Profiles were locked with the macOS "Locked" flag (since 0.1.8, against ArgyllCMS's `dispwin`, which LumaProfile no longer runs that way). They are now ordinary, unlocked files.
+- Profiles were kept in `~/Library/ColorSync/Profiles/LumaProfile`. They now go straight into `~/Library/ColorSync/Profiles`. On first launch, earlier profiles are moved there and unlocked, and any screen using one is switched to the moved copy and checked.
+- The profile assignment itself (current user, this Mac) was already the standard one; Apple's API supports only that host scope.
+- The wake helper is now **off by default**, kept as an opt-in safety net in Settings → Safety.
+- Being verified now: a few days of normal use, with the 1-second logger recording every wake.
+
+## 0.1.12 (2026-12-03)
 
 **Fixed: the 0.1.11 helper missed a blackout.** On Dec 3 both screens woke black at 14:31, after a display-only wake. The helper was running but did nothing until 14:45, when a later display change triggered it. It then repaired both screens on its first try, by choosing each one's profile again. Because 0.1.11 only logged repairs, there is no record of what it saw at 14:31.
 
