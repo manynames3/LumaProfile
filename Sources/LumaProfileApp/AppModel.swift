@@ -938,8 +938,8 @@ final class AppModel: ObservableObject {
     /// one-off restore of profiles that 0.1.9 converted (see
     /// `restoreProfilesConvertedBy019`).
     /// Fix screens macOS leaves black after waking (see `WakeRestorer`).
-    /// On by default; Settings can turn it off.
-    @Published var isWakeRestorerOn = UserDefaults.standard.object(forKey: "wakeRestorer") as? Bool ?? true {
+    /// Off by default since 0.1.13 (an opt-in safety net); Settings can turn it on.
+    @Published var isWakeRestorerOn = UserDefaults.standard.object(forKey: "wakeRestorer") as? Bool ?? false {
         didSet {
             UserDefaults.standard.set(isWakeRestorerOn, forKey: "wakeRestorer")
             applyWakeRestorerSetting()
@@ -963,10 +963,21 @@ final class AppModel: ObservableObject {
         if LegacyGuardRemoval.run() {
             logs.append(LogRecord(level: "Info", message: "Removed the black-screen guard installed by an earlier version."))
         }
-        let profileCheck = ExistingProfileSecurity.secure()
-        if !profileCheck.locked.isEmpty {
-            logs.append(LogRecord(level: "Info", message: "Locked \(profileCheck.locked.count) earlier LumaProfile profile(s) so nothing else can rewrite them."))
+        restoreProfilesConvertedBy019()
+        // 0.1.12 and earlier kept locked profiles in a LumaProfile subfolder.
+        // Check them, then move them to the normal folder, unlocked.
+        let legacyCheck = ExistingProfileSecurity.secure(
+            profileDirectory: ExistingProfileSecurity.legacyProfileDirectory, onlyOwned: false
+        )
+        let migration = ProfileHomeMigration.run()
+        if !migration.moved.isEmpty {
+            logs.append(LogRecord(level: "Info", message: "Moved \(migration.moved.count) profile(s) to ~/Library/ColorSync/Profiles and unlocked them, the way System Settings keeps profiles. Screens using them were switched to the moved copy and checked."))
         }
+        if !migration.problems.isEmpty {
+            logs.append(LogRecord(level: "Warning", message: "Some profiles could not be moved: \(migration.problems.joined(separator: "; "))"))
+        }
+        var profileCheck = ExistingProfileSecurity.secure()
+        profileCheck.quarantined += legacyCheck.quarantined
         if !profileCheck.quarantined.isEmpty {
             let names = profileCheck.quarantined.map(\.lastPathComponent).joined(separator: ", ")
             let message = "LumaProfile found \(profileCheck.quarantined.count == 1 ? "a damaged profile" : "\(profileCheck.quarantined.count) damaged profiles") that could darken a screen (\(names)) and moved \(profileCheck.quarantined.count == 1 ? "it" : "them") out of System Settings. Recalibrate that screen to make a new one."
@@ -977,7 +988,6 @@ final class AppModel: ObservableObject {
         if !leftovers.isEmpty {
             logs.append(LogRecord(level: "Warning", message: "Restored \(leftovers.count) display profile(s) that ArgyllCMS had left swapped."))
         }
-        restoreProfilesConvertedBy019()
     }
 
     /// 0.1.9 rewrote installed profiles without their calibration curve,

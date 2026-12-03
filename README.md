@@ -5,9 +5,9 @@
 **Make your Mac screen show true colors.**<br>
 Plug in a color meter. Click through 4 steps. Get a checked color profile.
 
-> **Update to 0.1.12.** macOS can leave an external screen black after the Mac wakes, until its colour profile is chosen again. LumaProfile's small helper checks every 2 seconds and, if a screen on a LumaProfile profile has been black for about 5 seconds, chooses that same profile again (0.1.11 waited for wake messages and could miss one). If a screen is black on an older version, pick sRGB for it in System Settings → Displays, then pick your profile again. [Details](docs/guide.md#black-screen-safety) · [Every version](CHANGELOG.md).
+> **Update to 0.1.13.** macOS can leave an external screen black after the Mac wakes, until its colour profile is chosen again. 0.1.13 installs profiles exactly the way System Settings and other calibration apps do (unlocked, in the normal profiles folder) and makes the black-screen helper opt-in. If a screen is black on an older version, pick sRGB for it in System Settings → Displays, then pick your profile again. [Details](docs/guide.md#black-screen-safety) · [Every version](CHANGELOG.md).
 
-**[⬇ Download for Mac (0.1.12 preview)](https://github.com/manynames3/LumaProfile/releases/download/v0.1.12/LumaProfile-0.1.12-arm64.dmg)**<br>
+**[⬇ Download for Mac (0.1.13 preview)](https://github.com/manynames3/LumaProfile/releases/download/v0.1.13/LumaProfile-0.1.13-arm64.dmg)**<br>
 <sub>Apple Silicon · macOS 15+ · not notarized, so macOS asks you to approve it once</sub>
 
 <img src="docs/images/hardware.jpg" alt="LumaProfile calibrating a Dell monitor with an i1 Display Pro meter" width="720">
@@ -61,7 +61,7 @@ You need:
 - An Apple Silicon Mac on macOS 15 or newer
 - An X-Rite i1Display Pro or Plus meter (USB)
 
-1. [Download the DMG](https://github.com/manynames3/LumaProfile/releases/download/v0.1.12/LumaProfile-0.1.12-arm64.dmg) ([all releases](https://github.com/manynames3/LumaProfile/releases)).
+1. [Download the DMG](https://github.com/manynames3/LumaProfile/releases/download/v0.1.13/LumaProfile-0.1.13-arm64.dmg) ([all releases](https://github.com/manynames3/LumaProfile/releases)).
 2. Open it. Drag LumaProfile to Applications.
 3. Right-click the app and choose **Open** the first time.
 

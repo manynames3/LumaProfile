@@ -67,7 +67,7 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
         self.inventory = inventory
         self.fileManager = fileManager
         self.profileDirectory = profileDirectory ?? fileManager.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-            .appending(path: "ColorSync/Profiles/LumaProfile", directoryHint: .isDirectory)
+            .appending(path: "ColorSync/Profiles", directoryHint: .isDirectory)
     }
 
     public func currentProfile(for display: PhysicalDisplay) async throws -> URL? {
@@ -124,11 +124,6 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
         } catch {
             throw ProfileInstallerError.cannotCopyProfile(error.localizedDescription)
         }
-        // Locked so no other process can rename or rewrite it. ArgyllCMS's
-        // `dispwin` replaces a display's current profile file in place when it
-        // can rename it; a locked file makes that fail safely, as it does for
-        // system profiles.
-        Self.setLocked(true, at: destination, fileManager: fileManager)
         return installationRecord
     }
 
