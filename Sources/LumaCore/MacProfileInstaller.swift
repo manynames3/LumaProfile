@@ -403,6 +403,20 @@ public actor MacProfileInstaller: ProfileInstaller, ProfileComparisonSwitching {
         return result
     }
 
+    /// True when the display's loaded video-card curve is (near) linear, so a
+    /// curve-free measurement sees the display itself. False if unreadable.
+    public static func loadedCurveIsLinear(_ id: CGDirectDisplayID) -> Bool {
+        var red = [CGGammaValue](repeating: 0, count: 1024), green = red, blue = red
+        var samples: UInt32 = 0
+        guard CGGetDisplayTransferByTable(id, 1024, &red, &green, &blue, &samples) == .success,
+              samples > 1 else { return false }
+        let last = Double(samples - 1)
+        return (0..<Int(samples)).allSatisfy { index in
+            let expected = Double(index) / last
+            return [red, green, blue].allSatisfy { abs(Double($0[index]) - expected) < 0.02 }
+        }
+    }
+
     static func darkDisplayIDs() -> Set<CGDirectDisplayID> {
         Set(loadedCurveEnds().filter { VideoCurveSafety.isDark(endValues: $0.value) }.keys)
     }

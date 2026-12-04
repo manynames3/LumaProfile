@@ -113,8 +113,11 @@ public enum ArgyllCommandBuilder {
         // into the display's VideoLUT, and on a Mac with two displays
         // ArgyllCMS 3.5.0 then zeroes the main display's curve (a black
         // screen) while measuring the other one. Never let ArgyllCMS write a
-        // VideoLUT here.
-        arguments += ["-K", try absoluteFilePath(request.calibrationURL, expectedExtension: "cal")]
+        // VideoLUT here. Without -k/-K (curve-free runs) dispread leaves the
+        // VideoLUT untouched and measures the display as it is.
+        if let calibrationURL = request.calibrationURL {
+            arguments += ["-K", try absoluteFilePath(calibrationURL, expectedExtension: "cal")]
+        }
         arguments.append(try basePath(inputOutputBaseURL, removingExtension: "ti1"))
         return ArgyllInvocation(
             tool: .dispread,
@@ -163,7 +166,9 @@ public enum ArgyllCommandBuilder {
         if let copyright = request.metadata["copyright"] {
             arguments += ["-C", try safeMetadata(copyright, field: "copyright")]
         }
-        arguments += ["-Y", "c:\(try absoluteFilePath(request.calibrationURL, expectedExtension: "cal"))"]
+        if let calibrationURL = request.calibrationURL {
+            arguments += ["-Y", "c:\(try absoluteFilePath(calibrationURL, expectedExtension: "cal"))"]
+        }
         arguments += ["-O", try absoluteOutputPath(request.outputURL, allowedExtensions: ["icc", "icm"])]
         arguments.append(try basePath(request.measurementURL, removingExtension: "ti3"))
 
