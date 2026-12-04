@@ -166,6 +166,12 @@ final class AppModel: ObservableObject {
     @Published var customChromaticityX = 0.3127
     @Published var customChromaticityY = 0.3290
     @Published var customLuminanceEnabled = true
+    /// Curve-free calibration (0.2.0 default): white point and brightness are
+    /// set with the monitor's own controls and the profile has no video-card
+    /// curve, so macOS cannot leave the screen black by losing that curve.
+    @Published var calibratesWithMonitorControls = UserDefaults.standard.object(forKey: "monitorControlsOnly") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(calibratesWithMonitorControls, forKey: "monitorControlsOnly") }
+    }
     @Published var customLuminance = 120.0
     @Published var customTransfer: CustomTransferFunction = .gamma
     @Published var customGamma = 2.2
@@ -830,6 +836,13 @@ final class AppModel: ObservableObject {
             alert = AppAlert(title: "Preflight incomplete", message: "Complete every required preflight item before starting.")
             return
         }
+        if calibratesWithMonitorControls, !MacProfileInstaller.loadedCurveIsLinear(display.cgDisplayID) {
+            alert = AppAlert(
+                title: "Switch this screen to sRGB first",
+                message: "A curve-free profile measures the screen exactly as it is, so the screen must not be using a profile with a calibration curve. In System Settings → Displays, select \(display.name) and set Color profile to sRGB IEC61966-2.1, then start again."
+            )
+            return
+        }
 
         let request = CalibrationWorkflowRequest(
             display: display,
@@ -840,7 +853,8 @@ final class AppModel: ObservableObject {
             setupMeasurement: preCalibrationMeasurement,
             characterization: calibrationEffort.characterizationPreset,
             profileModel: profileModel,
-            profileDescription: "\(display.name) — \(currentTarget.name) — \(CalibrationWorkflow.profileDateStamp(Date())) (LumaProfile)"
+            profileDescription: "\(display.name) — \(currentTarget.name)\(calibratesWithMonitorControls ? " — monitor-adjusted" : "") — \(CalibrationWorkflow.profileDateStamp(Date())) (LumaProfile)",
+            loadsVideoCurve: !calibratesWithMonitorControls
         )
 
         workflowSession = nil

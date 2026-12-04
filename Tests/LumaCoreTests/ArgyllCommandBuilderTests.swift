@@ -405,6 +405,29 @@ struct ArgyllCommandBuilderTests {
     }
 
     @Test
+    func curveFreeRunsNeverPassACalibrationToArgyll() throws {
+        let root = URL(fileURLWithPath: "/tmp/LumaProfile-Synthetic")
+        let installation = installation(at: root.appending(path: "bin"))
+        var profile = profileRequest(root: root, description: "Curve-free")
+        profile.calibrationURL = nil
+        let colprof = try ArgyllCommandBuilder.colprof(installation: installation, request: profile)
+        #expect(!colprof.arguments.contains("-Y"))
+
+        let read = try ArgyllCommandBuilder.dispread(
+            installation: installation,
+            request: CharacterizationRequest(
+                sessionDirectory: root,
+                display: TestSupport.display(),
+                instrument: TestSupport.instrument(id: "4"),
+                calibrationURL: nil,
+                preset: .fast
+            ),
+            inputOutputBaseURL: root.appending(path: "session/characterization.ti1")
+        )
+        #expect(!read.arguments.contains("-K") && !read.arguments.contains("-k"))
+    }
+
+    @Test
     func testColprofMapsEveryProfileModelAndPreservesSafeMetadata() throws {
         let root = URL(fileURLWithPath: "/tmp/LumaProfile-Synthetic")
         let installation = installation(at: root.appending(path: "bin"))

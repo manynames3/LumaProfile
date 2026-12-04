@@ -266,7 +266,9 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         defer { endWorkflow(workflowID) }
         let sessionDirectory = try prepareSessionDirectory(request.sessionDirectory)
         try validateInputFile(request.measurementURL, extensions: ["ti3"])
-        try validateInputFile(request.calibrationURL, extensions: ["cal"])
+        if let calibrationURL = request.calibrationURL {
+            try validateInputFile(calibrationURL, extensions: ["cal"])
+        }
         try ensureOutputDoesNotExist(request.outputURL)
         let installation = try requireInstallation()
         let invocation = try ArgyllCommandBuilder.colprof(installation: installation, request: request)
@@ -278,6 +280,13 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         _ = try record(result, label: "profile-colprof", in: sessionDirectory)
         guard result.exitCode == 0 else { throw processFailure(.colprof, result) }
 
+        // A curve-free profile must not carry a video-card curve: that curve is
+        // what macOS can lose at wake, leaving a screen black.
+        if request.calibrationURL == nil,
+           (try? ICCProfileEditor.hasTag("vcgt", in: Data(contentsOf: request.outputURL))) != false {
+            try? FileManager.default.removeItem(at: request.outputURL)
+            throw ArgyllEngineError.invalidRequest("The curve-free profile came out with a video-card curve, so it was discarded.")
+        }
         let validationMessages = try validateICCProfile(request.outputURL)
         let values = try request.outputURL.resourceValues(forKeys: [.fileSizeKey])
         let hash = try LumaSHA256.hexDigest(of: request.outputURL)
@@ -435,7 +444,9 @@ public final actor ArgyllCalibrationEngine: CalibrationEngine {
         try validateInstrument(request.instrument)
         try validateCorrection(request.correction)
         _ = try ArgyllCommandBuilder.requiredDisplayIndex(request.display)
-        try validateInputFile(request.calibrationURL, extensions: ["cal"])
+        if let calibrationURL = request.calibrationURL {
+            try validateInputFile(calibrationURL, extensions: ["cal"])
+        }
         let sessionDirectory = try prepareSessionDirectory(request.sessionDirectory)
         let installation = try requireInstallation()
         let base = sessionDirectory.appendingPathComponent("characterization", isDirectory: false)

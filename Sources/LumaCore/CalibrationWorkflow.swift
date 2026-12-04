@@ -10,6 +10,11 @@ public struct CalibrationWorkflowRequest: Sendable {
     public var characterization: CharacterizationPreset
     public var profileModel: ProfileModel
     public var profileDescription: String
+    /// false: curve-free. No video-card curve is made or put in the profile;
+    /// the white point and brightness come from the monitor's own controls.
+    /// macOS can leave a screen black at wake when it fails to reload a
+    /// profile's curve, so a profile without one cannot do that.
+    public var loadsVideoCurve: Bool
 
     public init(
         display: PhysicalDisplay,
@@ -20,7 +25,8 @@ public struct CalibrationWorkflowRequest: Sendable {
         setupMeasurement: Measurement? = nil,
         characterization: CharacterizationPreset = .fast,
         profileModel: ProfileModel = .shaperMatrix,
-        profileDescription: String
+        profileDescription: String,
+        loadsVideoCurve: Bool = true
     ) {
         self.display = display
         self.instrument = instrument
@@ -31,6 +37,7 @@ public struct CalibrationWorkflowRequest: Sendable {
         self.characterization = characterization
         self.profileModel = profileModel
         self.profileDescription = profileDescription
+        self.loadsVideoCurve = loadsVideoCurve
     }
 }
 
@@ -399,27 +406,37 @@ public actor CalibrationWorkflow {
             )
 
             try Task.checkCancellation()
-            try await emit(.stageChanged(.calibrating), session: &session, continuation: continuation)
-            let calibrationRequest = CalibrationRequest(
-                sessionDirectory: directory,
-                display: request.display,
-                instrument: request.instrument,
-                target: request.target,
-                correction: request.correction,
-                mode: request.measurementMode
-            )
-            calibrationMayHaveChangedDisplay = true
-            try await consume(
-                engine.calibrate(calibrationRequest),
-                session: &session,
-                continuation: continuation
-            )
-            guard let calibrationURL = artifactURL(
-                in: session,
-                matching: ["calibration"],
-                extensions: ["cal"]
-            ) else {
-                throw CalibrationWorkflowError.missingCalibrationArtifact
+            var calibrationURL: URL?
+            if request.loadsVideoCurve {
+                try await emit(.stageChanged(.calibrating), session: &session, continuation: continuation)
+                let calibrationRequest = CalibrationRequest(
+                    sessionDirectory: directory,
+                    display: request.display,
+                    instrument: request.instrument,
+                    target: request.target,
+                    correction: request.correction,
+                    mode: request.measurementMode
+                )
+                calibrationMayHaveChangedDisplay = true
+                try await consume(
+                    engine.calibrate(calibrationRequest),
+                    session: &session,
+                    continuation: continuation
+                )
+                guard let madeCalibration = artifactURL(
+                    in: session,
+                    matching: ["calibration"],
+                    extensions: ["cal"]
+                ) else {
+                    throw CalibrationWorkflowError.missingCalibrationArtifact
+                }
+                calibrationURL = madeCalibration
+            } else {
+                try await emit(
+                    .message("Curve-free run: no video-card curve is made. White point and brightness come from the monitor's own controls, and the profile describes the display as it is."),
+                    session: &session,
+                    continuation: continuation
+                )
             }
 
             try Task.checkCancellation()

@@ -299,6 +299,11 @@ struct CalibrationView: View {
                         }
                     }
                 }
+                Toggle("Calibrate with the monitor's own controls (no calibration curve)", isOn: $model.calibratesWithMonitorControls)
+                Text(model.calibratesWithMonitorControls
+                     ? "Recommended. Use Adjust Live in Prepare to set white and brightness with the monitor's buttons, then LumaProfile measures the screen and builds a profile with no calibration curve. macOS can't lose a curve that isn't there, so the screen can't stay black after waking. Set the screen to sRGB in System Settings before you start."
+                     : "LumaProfile also builds a calibration curve that macOS loads into the graphics hardware. On some setups macOS loses that curve when the Mac wakes and the screen stays black until the profile is chosen again.")
+                    .lumaNote()
                 Text(model.calibrationEffort.detail).lumaNote()
                 Text("Counts cover characterization only. Calibration and optional verification add their own readings, so run time varies.")
                     .lumaNote()

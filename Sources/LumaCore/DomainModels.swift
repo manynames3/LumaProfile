@@ -402,7 +402,8 @@ public struct CharacterizationRequest: Sendable {
     public var sessionDirectory: URL
     public var display: PhysicalDisplay
     public var instrument: InstrumentDescriptor
-    public var calibrationURL: URL
+    /// nil for a curve-free run: measure the display as it is, apply nothing.
+    public var calibrationURL: URL?
     public var preset: CharacterizationPreset
     public var patchGeometry: PatchGeometry
     public var correction: DisplayCorrection?
@@ -412,7 +413,7 @@ public struct CharacterizationRequest: Sendable {
         sessionDirectory: URL,
         display: PhysicalDisplay,
         instrument: InstrumentDescriptor,
-        calibrationURL: URL,
+        calibrationURL: URL?,
         preset: CharacterizationPreset,
         patchGeometry: PatchGeometry = PatchGeometry(),
         correction: DisplayCorrection? = nil,
@@ -432,7 +433,8 @@ public struct CharacterizationRequest: Sendable {
 public struct ProfileBuildRequest: Sendable {
     public var sessionDirectory: URL
     public var measurementURL: URL
-    public var calibrationURL: URL
+    /// nil for a curve-free profile (no vcgt tag).
+    public var calibrationURL: URL?
     public var outputURL: URL
     public var model: ProfileModel
     public var displayName: String
@@ -442,7 +444,7 @@ public struct ProfileBuildRequest: Sendable {
     public init(
         sessionDirectory: URL,
         measurementURL: URL,
-        calibrationURL: URL,
+        calibrationURL: URL?,
         outputURL: URL,
         model: ProfileModel,
         displayName: String,

@@ -4,7 +4,16 @@ Every LumaProfile version, what changed, and what we learned while fixing it. Ne
 
 Tested hardware throughout: Mac mini (Apple Silicon), Dell S3221QS (main), ASUS VP229 (rotated), MacBook Pro built-in screen, X-Rite i1 Display Pro.
 
-## 0.1.13 (2026-12-03) — current
+## 0.2.0 (2026-12-04) — current
+
+**Curve-free calibration is the new default.**
+
+- **0.1.13 did not fix it.** Installing profiles like System Settings did not stop the blackouts: both screens stayed black after the overnight wake on Dec 4.
+- **What the logs showed.** Each time the screens sleep, the ASUS VP229 briefly disconnects and reconnects. macOS defers that reconnect until the next wake, processes it then, and does not reload either screen's video-card curve.
+- **Why the curve is the problem.** The owner never had a screen stay black on curve-free profiles such as sRGB (they only woke a few seconds late). The curve is the part macOS loses.
+- **What changed.** White point and brightness are now set with the monitor's own controls (Adjust Live). LumaProfile measures the screen without any curve (`dispread` without `-k`/`-K`) and builds a profile without a `vcgt` tag; a profile that comes out with one is discarded. Measuring requires a screen with no curve loaded, such as sRGB. The curve method remains available as an option.
+
+## 0.1.13 (2026-12-03)
 
 **Profiles are installed the way System Settings and i1Profiler install them.** Calibration apps with the same kind of calibration curve don't leave screens black after waking, so we compared what LumaProfile does differently. Two things stood out, and both are now gone:
 

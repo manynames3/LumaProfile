@@ -129,6 +129,24 @@ struct CalibrationWorkflowTests {
     }
 
     @Test
+    func curveFreeRunSkipsTheCalibrationCurve() async throws {
+        let root = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.removeTemporaryDirectory(root) }
+        let engine = WorkflowFakeEngine(scenario: .success)
+        let workflow = CalibrationWorkflow(engine: engine, installer: WorkflowFakeInstaller(), store: FileSessionStore(rootDirectory: root))
+        var curveFree = request()
+        curveFree.loadsVideoCurve = false
+        let observation = await observe(await workflow.run(curveFree))
+
+        #expect(!observation.hadError)
+        #expect(observation.stages == [.characterizing, .generatingPatchSet, .buildingProfile, .completed])
+        let state = await engine.snapshot()
+        #expect(state.calibrationCount == 0)
+        #expect(state.buildCount == 1)
+        #expect(state.buildCalibrationURL == nil)
+    }
+
+    @Test
     func failedGenerationRestoreRetriesInFreshTaskAndPersistsHonestFailure() async throws {
         let root = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.removeTemporaryDirectory(root) }
@@ -997,6 +1015,7 @@ private actor WorkflowFakeEngine: CalibrationEngine {
         var characterizationPreset: CharacterizationPreset?
         var characterizationPatchGeometry: PatchGeometry?
         var buildMetadata: [String: String]
+        var buildCalibrationURL: URL?
         var verificationProfileURL: URL?
         var acknowledgedPromptIDs: [String]
         var pendingPromptID: String?
@@ -1010,6 +1029,7 @@ private actor WorkflowFakeEngine: CalibrationEngine {
     private var calibrationCount = 0
     private var characterizationCount = 0
     private var buildCount = 0
+    private var buildCalibrationURL: URL?
     private var verificationCount = 0
     private var restorationCount = 0
     private var lastRestorationDirectory: URL?
@@ -1081,6 +1101,7 @@ private actor WorkflowFakeEngine: CalibrationEngine {
     func buildProfile(_ request: ProfileBuildRequest) async throws -> ICCProfileArtifact {
         buildCount += 1
         buildMetadata = request.metadata
+        buildCalibrationURL = request.calibrationURL
         try Self.profileBytes.write(to: request.outputURL, options: .atomic)
         return ICCProfileArtifact(
             url: request.outputURL,
@@ -1147,6 +1168,7 @@ private actor WorkflowFakeEngine: CalibrationEngine {
             characterizationPreset: characterizationPreset,
             characterizationPatchGeometry: characterizationPatchGeometry,
             buildMetadata: buildMetadata,
+            buildCalibrationURL: buildCalibrationURL,
             verificationProfileURL: verificationProfileURL,
             acknowledgedPromptIDs: acknowledgedPromptIDs,
             pendingPromptID: pendingPromptID,
